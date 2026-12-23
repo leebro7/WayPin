@@ -1,0 +1,30 @@
+[package]
+name = "waypin"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+cairo-rs = "0.22.11"
+calloop = "0.14.5"
+calloop-wayland-source = "0.4.2"
+chrono = "0.4.46"
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+env_logger = "0.11.13"
+glib = "0.22.11"
+image = "0.25.10"
+ksni = { version = "0.3.9", features = ["blocking"] }
+libc = "0.2.192"
+log = "0.4.35"
+pango = "0.22.9"
+pangocairo = "0.22.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+smithay-client-toolkit = "0.21.1"
+toml = "1.2.3"
+regex = "1.11"
+wayland-client = "0.31.15"
+wl-clipboard-rs = "0.9.5"
+xkbcommon = "0.9.0"
+zbus = "5.19.0"

@@ -1,0 +1,59 @@
+name: waypin-xiaomi-ocr
+
+services:
+  xiaomi-ocr:
+    image: ollama/ollama:latest
+    container_name: waypin-xiaomi-ocr
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_CONTEXT_LENGTH: "32768"
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "127.0.0.1:${XIAOMI_OCR_PORT:-11434}:11434"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "OLLAMA_HOST=http://127.0.0.1:11434 ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  ocr-bridge:
+    build: .
+    container_name: waypin-xiaomi-ocr-bridge
+    restart: unless-stopped
+    depends_on:
+      xiaomi-ocr:
+        condition: service_healthy
+    environment:
+      XIAOMI_OCR_URL: http://xiaomi-ocr:11434
+      XIAOMI_OCR_MODEL: longwayxu/xiaomi-ocr-0:bf16
+      WAYPIN_OCR_HOST: 0.0.0.0
+      WAYPIN_OCR_PORT: "8787"
+      WAYPIN_OCR_API_KEY: ${WAYPIN_OCR_API_KEY:-}
+      WAYPIN_OCR_MAX_TOKENS: "4096"
+      WAYPIN_OCR_NUM_CTX: "32768"
+      WAYPIN_OCR_TIMEOUT: "300"
+      WAYPIN_OCR_WARMUP: "1"
+    ports:
+      - "127.0.0.1:${WAYPIN_OCR_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  ollama_data:
+    external: true
+    name: ollama_data
