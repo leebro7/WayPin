@@ -50,7 +50,7 @@ jobs:
       - name: Build AppImage (linuxdeploy bundles shared libs)
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          wget -q https://github.com/AppImage/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
           # Unpack to avoid the FUSE requirement on runners.
           ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
