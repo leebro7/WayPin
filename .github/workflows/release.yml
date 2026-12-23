@@ -14,7 +14,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2-dev libpango1.0-dev
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev pkg-config libxkbcommon-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -47,15 +47,20 @@ jobs:
           sed "s/@VERSION@/${GITHUB_REF_NAME#v}/" packaging/waypin.appdata.xml \
             > AppDir/usr/share/metainfo/waypin.appdata.xml
 
-      - name: Build AppImage
+      - name: Build AppImage (linuxdeploy bundles shared libs)
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool-x86_64.AppImage
+          wget -q https://github.com/AppImage/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
           # Unpack to avoid the FUSE requirement on runners.
-          ./appimagetool-x86_64.AppImage --appimage-extract >/dev/null
-          ARCH=x86_64 ./squashfs-root/AppRun --no-appstream AppDir \
-            "WayPin-${VERSION}-x86_64.AppImage"
+          ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
+          ARCH=x86_64 UPDATE_APPIMAGE=1 ./squashfs-root/AppRun \
+            --appdir AppDir \
+            -d AppDir/usr/share/applications/waypin.desktop \
+            -i AppDir/usr/share/icons/hicolor/256x256/apps/waypin.png \
+            --output appimage
+          mv WayPin-*.AppImage "WayPin-${VERSION}-x86_64.AppImage" 2>/dev/null || true
+          ls -la *.AppImage
 
       - name: Verify AppImage
         run: |
@@ -82,7 +87,7 @@ jobs:
             echo "Section: utils"
             echo "Priority: optional"
             echo "Architecture: amd64"
-            echo "Depends: libcairo2, libpango-1.0-0, libpangocairo-1.0-0"
+            echo "Depends: libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libxkbcommon0"
             echo "Recommends: tesseract-ocr, tesseract-ocr-chi-sim, curl"
             echo "Maintainer: leebro7"
             echo "Description: Wayland-native screenshot, annotation and pin tool"
