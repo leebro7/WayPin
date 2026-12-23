@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>waypin</id>
+  <name>WayPin</name>
+  <summary>Wayland-native screenshot, annotation and pin tool</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-All-Rights-Reserved</project_license>
+  <description>
+    <p>Snipaste-like screenshot, pin, color-pick, OCR and privacy-redaction
+    tool for KDE Plasma 6 on Wayland. Written in Rust.</p>
+  </description>
+  <launchable type="desktop-id">waypin.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>waypin</binary>
+  </provides>
+</component>

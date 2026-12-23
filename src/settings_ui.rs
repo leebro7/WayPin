@@ -13,8 +13,10 @@ use cairo::Context as CairoContext;
 use smithay_client_toolkit::reexports::client::Proxy;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
-use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind};
+use smithay_client_toolkit::seat::pointer::{CursorIcon, PointerEvent, PointerEventKind};
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::xdg::window::{Window, WindowDecorations};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerSurface,
 };
@@ -181,7 +183,16 @@ pub enum SetHit {
     Row(SettingId, Part),
     Defaults,
     Done,
+    /// Title-bar drag handle (move the window).
+    Drag,
+    /// Bottom-right corner grip (resize the window).
+    Resize,
 }
+
+/// Size limits for interactive resize.
+const SETTINGS_MIN_W: f64 = 620.0;
+const SETTINGS_MIN_H: f64 = 540.0;
+const GRIP: f64 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -585,7 +596,10 @@ pub struct TextEdit {
 }
 
 pub struct SettingsUi {
-    pub layer: LayerSurface,
+    /// Layer-shell fallback surface (None when running under xdg-shell).
+    pub layer: Option<LayerSurface>,
+    /// xdg-shell toplevel — compositor-managed move/resize, no ghosting.
+    pub window: Option<Window>,
     pub wl: wl_surface::WlSurface,
     pub ox: i32,
     pub oy: i32,
@@ -595,6 +609,15 @@ pub struct SettingsUi {
     pub h: u32,
     pub configured: bool,
     pub dirty: bool,
+    /// Output geometry (workspace coords) for clamping during move/resize.
+    pub ow: f64,
+    pub oh: f64,
+    /// Title-bar drag state: (press lx, press ly, window x0, window y0).
+    /// Pointer coords are surface-local, so the window origin at press is
+    /// needed to compute the workspace delta correctly.
+    pub drag: Option<(f64, f64, i32, i32)>,
+    /// Corner resize state: (w, h, grab x, grab y).
+    pub resize: Option<(f64, f64, f64, f64)>,
     pub config: Config,
     pub tab: Tab,
     pub hover: Option<SetHit>,
@@ -632,22 +655,44 @@ impl App {
         let y = oy + ((oh as f64 - h) / 2.0).round() as i32;
 
         let wl = self.compositor.create_surface(&self.qh);
-        let layer = self.layer_shell.create_layer_surface(
-            &self.qh,
-            wl.clone(),
-            Layer::Top,
-            Some("waypin-settings"),
-            Some(&out_wl),
-        );
-        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
-        layer.set_size(w as u32, h as u32);
-        layer.set_margin(y - oy, 0, 0, x - ox);
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-        layer.commit();
+        // Prefer xdg-shell: the compositor drives interactive move/resize
+        // (title-bar drag + corner grip), which repaints correctly — moving a
+        // layer surface via margins leaves ghosting on KWin.
+        let window = self.xdg_shell.as_ref().map(|shell| {
+            let win = shell.create_window(
+                wl.clone(),
+                WindowDecorations::ClientOnly,
+                &self.qh,
+            );
+            win.set_title("WaySetting");
+            win.set_app_id("waypin");
+            win.set_min_size(Some((SETTINGS_MIN_W as u32, SETTINGS_MIN_H as u32)));
+            win
+        });
+        let layer = if window.is_none() {
+            let layer = self.layer_shell.create_layer_surface(
+                &self.qh,
+                wl.clone(),
+                Layer::Top,
+                Some("waypin-settings"),
+                Some(&out_wl),
+            );
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            layer.set_size(w as u32, h as u32);
+            layer.set_margin(y - oy, 0, 0, x - ox);
+            layer.set_exclusive_zone(-1);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            layer.commit();
+            Some(layer)
+        } else {
+            // Prime the xdg configure round-trip: commit an empty surface.
+            wl.commit();
+            None
+        };
 
         self.settings_ui = Some(SettingsUi {
             layer,
+            window,
             wl,
             ox,
             oy,
@@ -657,6 +702,10 @@ impl App {
             h: h as u32,
             configured: false,
             dirty: true,
+            ow: ow as f64,
+            oh: oh as f64,
+            drag: None,
+            resize: None,
             config: self.config.clone(),
             tab: Tab::General,
             hover: None,
@@ -673,6 +722,9 @@ impl App {
         let Some(ui) = self.settings_ui.as_mut() else {
             return;
         };
+        if ui.layer.is_none() && w == 0 && h == 0 {
+            // First xdg configure without a suggested size: keep defaults.
+        }
         if w > 0 {
             ui.w = w;
         }
@@ -842,6 +894,14 @@ impl App {
         let ui = self.settings_ui.as_ref()?;
         let w = ui.w as f64;
         let h = ui.h as f64;
+        // Resize grip (bottom-right corner) wins over everything else.
+        if lx >= w - GRIP && ly >= h - GRIP {
+            return Some(SetHit::Resize);
+        }
+        // Title bar (header top strip) drags the window.
+        if ly < HEADER_H - 26.0 && lx < w - 170.0 {
+            return Some(SetHit::Drag);
+        }
         let footer_y = h - FOOTER_H;
         if ly >= footer_y {
             let bh = 32.0;
@@ -910,6 +970,8 @@ impl App {
 
     fn settings_apply_hit(&mut self, hit: SetHit) {
         match hit {
+            // Interactive handles are consumed by the pointer handlers.
+            SetHit::Drag | SetHit::Resize => {}
             SetHit::Done => {
                 self.settings_commit_edit();
                 self.close_settings();
@@ -1056,11 +1118,79 @@ impl App {
         let (lx, ly) = event.position;
         match event.kind {
             PointerEventKind::Motion { .. } => {
+                // Active move / resize follows the pointer regardless of hits.
+                let (mut moved, mut resized) = (false, false);
+                if let Some(ui) = self.settings_ui.as_mut() {
+                    if ui.window.is_some() {
+                        // xdg-shell: the compositor drives move/resize from
+                        // the press event; motion needs no work here.
+                        moved = ui.drag.is_some();
+                        resized = ui.resize.is_some();
+                        if moved || resized {
+                            return;
+                        }
+                    }
+                    if let Some((lx0, ly0, x0, y0)) = ui.drag {
+                        // The window origin at press plus the workspace delta
+                        // of the pointer. Using surface-local deltas directly
+                        // would run away: moving the surface changes lx/ly.
+                        let ws_x = ui.x as f64 + lx;
+                        let ws_y = ui.y as f64 + ly;
+                        let x0f = x0 as f64;
+                        let y0f = y0 as f64;
+                        let nx = (x0f + ws_x - (x0f + lx0))
+                            .round()
+                            .clamp(ui.ox as f64, ui.ox as f64 + ui.ow - 100.0) as i32;
+                        let ny = (y0f + ws_y - (y0f + ly0))
+                            .round()
+                            .clamp(ui.oy as f64, ui.oy as f64 + ui.oh - 80.0) as i32;
+                        if nx != ui.x || ny != ui.y {
+                            ui.x = nx;
+                            ui.y = ny;
+                            if let Some(layer) = &ui.layer {
+                                layer.set_margin(ui.y - ui.oy, 0, 0, ui.x - ui.ox);
+                            }
+                            ui.wl.commit();
+                        }
+                        moved = true;
+                    } else if let Some((w0, h0, gx, gy)) = ui.resize {
+                        let max_w = (ui.ow - 24.0).max(SETTINGS_MIN_W);
+                        let max_h = (ui.oh - 24.0).max(SETTINGS_MIN_H);
+                        let nw = ((w0 + (lx - gx).round()) as f64)
+                            .clamp(SETTINGS_MIN_W, max_w) as u32;
+                        let nh = ((h0 + (ly - gy).round()) as f64)
+                            .clamp(SETTINGS_MIN_H, max_h) as u32;
+                        if nw != ui.w || nh != ui.h {
+                            if let Some(layer) = &ui.layer {
+                                layer.set_size(nw, nh);
+                            }
+                            ui.w = nw;
+                            ui.h = nh;
+                            ui.wl.commit();
+                            ui.dirty = true;
+                        }
+                        resized = true;
+                    }
+                    if moved || resized {
+                        return;
+                    }
+                }
                 let hit = self.settings_hit(lx, ly);
                 if let Some(ui) = self.settings_ui.as_mut() {
                     if ui.hover != hit {
                         ui.hover = hit;
                         ui.dirty = true;
+                    }
+                }
+                // Cursor feedback for the drag / resize handles.
+                if let Some(ptr) = self.themed_pointer.as_ref() {
+                    let icon = match hit {
+                        Some(SetHit::Drag) => Some(CursorIcon::Move),
+                        Some(SetHit::Resize) => Some(CursorIcon::NwseResize),
+                        _ => Some(CursorIcon::Default),
+                    };
+                    if let Some(icon) = icon {
+                        let _ = ptr.set_cursor(&self.conn, icon);
                     }
                 }
             }
@@ -1072,9 +1202,42 @@ impl App {
                     }
                 }
             }
-            PointerEventKind::Press { button, .. } => {
+            PointerEventKind::Press { button, serial, .. } => {
                 if button != BTN_LEFT {
                     return;
+                }
+                // Begin interactive move / resize.
+                let handle = self.settings_ui.as_ref().and_then(|ui| {
+                    self.settings_hit(lx, ly).map(|hit| (hit, ui.w as f64, ui.h as f64))
+                });
+                if let Some((hit, w, h)) = handle {
+                    match hit {
+                        SetHit::Drag => {
+                            if let Some(ui) = self.settings_ui.as_mut() {
+                                ui.drag = Some((lx, ly, ui.x, ui.y));
+                            }
+                            // xdg-shell: let the compositor run an interactive
+                            // move (no ghosting — it repaints under the window).
+                            if let (Some(window), Some(seat)) =
+                                (self.settings_ui.as_ref().unwrap().window.as_ref(), self.seat.as_ref())
+                            {
+                                window.move_(seat, serial);
+                            }
+                            return;
+                        }
+                        SetHit::Resize => {
+                            if let Some(ui) = self.settings_ui.as_mut() {
+                                ui.resize = Some((w, h, lx, ly));
+                            }
+                            if let (Some(window), Some(seat)) =
+                                (self.settings_ui.as_ref().unwrap().window.as_ref(), self.seat.as_ref())
+                            {
+                                window.resize(seat, serial, ResizeEdge::BottomRight);
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
                 }
                 let hit = self.settings_hit(lx, ly);
                 // Clicking anywhere else cancels an in-progress shortcut capture.
@@ -1101,6 +1264,18 @@ impl App {
                 }
                 if let Some(hit) = self.settings_hit(lx, ly) {
                     self.settings_apply_hit(hit);
+                }
+            }
+            PointerEventKind::Release { button, .. } => {
+                if button != BTN_LEFT {
+                    return;
+                }
+                if let Some(ui) = self.settings_ui.as_mut() {
+                    if ui.drag.take().is_some() || ui.resize.take().is_some() {
+                        // Recommit once so a pending size change settles.
+                        ui.wl.commit();
+                        ui.dirty = true;
+                    }
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
@@ -1335,6 +1510,21 @@ fn draw_settings(ctx: &CairoContext, ui: &SettingsUi) {
     ctx.set_source_rgba(t.border[0], t.border[1], t.border[2], t.border[3]);
     ctx.set_line_width(1.0);
     let _ = ctx.stroke();
+
+    // Resize grip (bottom-right corner).
+    for i in 0..3 {
+        let off = 6.0 + i as f64 * 5.0;
+        ctx.move_to(w - off, h - 5.0);
+        ctx.line_to(w - 5.0, h - off);
+        ctx.set_source_rgba(
+            t.dim[0] as f64,
+            t.dim[1] as f64,
+            t.dim[2] as f64,
+            t.dim[3] as f64,
+        );
+        ctx.set_line_width(1.6);
+        let _ = ctx.stroke();
+    }
 
     // Header.
     draw_text(ctx, "WaySetting", PAD, 13.0, 22.0, t.text, true);

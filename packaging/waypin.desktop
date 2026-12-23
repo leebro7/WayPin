@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WayPin
+Name[zh_CN]=WayPin 截图贴图
+Comment=Wayland-native screenshot, annotation and pin tool
+Exec=waypin capture
+Icon=waypin
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

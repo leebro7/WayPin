@@ -35,6 +35,10 @@ use smithay_client_toolkit::seat::pointer::{
     ThemedPointer,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::xdg::{
+    window::{Window, WindowConfigure, WindowHandler, WindowDecorations},
+    XdgShell,
+};
 use smithay_client_toolkit::shell::wlr_layer::{
     LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
 };
@@ -122,6 +126,8 @@ pub struct App {
     pub pin_toolbar: Option<PinToolbar>,
     pub history_ui: Option<HistoryUi>,
     pub settings_ui: Option<SettingsUi>,
+    /// xdg-shell for the settings window (compositor-managed move/resize).
+    pub xdg_shell: Option<XdgShell>,
 
     pub text_input_mgr: Option<ZwpTextInputManagerV3>,
     pub text_input: Option<ZwpTextInputV3>,
@@ -163,6 +169,7 @@ impl App {
         let initial_seat = seat_state.seats().next();
         let output_state = OutputState::new(globals, &qh);
         let data_device_manager = DataDeviceManagerState::bind(globals, &qh).ok();
+        let xdg_shell = XdgShell::bind(globals, &qh).ok();
         let text_input_mgr: Option<ZwpTextInputManagerV3> =
             globals.bind(&qh, 1..=1, GlobalData).ok();
         let text_input_available = text_input_mgr.is_some();
@@ -200,6 +207,7 @@ impl App {
             pin_toolbar: None,
             history_ui: None,
             settings_ui: None,
+            xdg_shell,
             text_input_mgr,
             text_input: None,
             text_input_available,
@@ -1223,7 +1231,7 @@ impl LayerShellHandler for App {
         if self
             .settings_ui
             .as_ref()
-            .map(|s| &s.layer == layer)
+            .map(|s| s.layer.as_ref() == Some(layer))
             .unwrap_or(false)
         {
             // Commit an in-progress text edit before the surface goes away so
@@ -1288,7 +1296,7 @@ impl LayerShellHandler for App {
         if self
             .settings_ui
             .as_ref()
-            .map(|s| &s.layer == layer)
+            .map(|s| s.layer.as_ref() == Some(layer))
             .unwrap_or(false)
         {
             self.settings_configure(w, h);
@@ -1307,6 +1315,33 @@ impl ProvidesRegistryState for App {
         &mut self.registry_state
     }
     registry_handlers![OutputState, SeatState];
+}
+
+impl WindowHandler for App {
+    fn request_close(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _window: &Window,
+    ) {
+        self.close_settings();
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _window: &Window,
+        configure: WindowConfigure,
+        _serial: u32,
+    ) {
+        // new_size is None for the first configure: keep our chosen size.
+        let w = configure.new_size.0.map(|v| v.get()).unwrap_or(0);
+        let h = configure.new_size.1.map(|v| v.get()).unwrap_or(0);
+        self.settings_configure(w, h);
+        // Applying the new size needs a repaint.
+        self.settings_redraw();
+    }
 }
 
 impl Dispatch<wl_callback::WlCallback, u64> for App {
