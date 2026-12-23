@@ -2,6 +2,8 @@
 
 Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 深度调优。纯 Rust 实现（smithay-client-toolkit + cairo/pango），无 X11 依赖。
 
+> 📖 **文档**：[使用说明](docs/USAGE.md) · [项目架构](docs/ARCHITECTURE.md)
+
 ## 功能
 
 - **截图标注**：框选、矩形/椭圆/箭头/画笔/荧光笔、纯色填充、马赛克、模糊、步数标号、文字（支持 fcitx5 IME 候选窗）、UI 元素智能吸附、Shift 约束
@@ -72,7 +74,7 @@ upload_timeout_secs = 60
 { "mcpServers": { "waypin": { "command": "/path/to/waypin", "args": ["mcp"] } } }
 ```
 
-工具：`waypin_screenshot`、`waypin_ocr`、`waypin_color_at`、`waypin_pin`、`waypin_history_list/get`、`waypin_ui_action`、`waypin_status`、`waypin_upload`、`waypin_redact_scan` 等。`region` 支持双坐标系（相对全工作区截图 / 桌面绝对坐标）。
+工具：`waypin_screenshot`、`waypin_ocr`、`waypin_color_at`、`waypin_pin`、`waypin_history_list/get`、`waypin_ui_action`、`waypin_status`、`waypin_upload`、`waypin_redact_scan` 等。`region` 支持双坐标系（相对全工作区截图 / 桌面绝对坐标）。详见[使用说明](docs/USAGE.md)。
 
 ## 隐私
 
