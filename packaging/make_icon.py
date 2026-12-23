@@ -8,15 +8,17 @@ BG = (30, 136, 229)
 FG = (255, 255, 255)
 
 
-def px(x: int, y: int):
+def px(x: int, y: int) -> tuple[int, int, int, int]:
     in_rounded = 16 <= x < 240 and 16 <= y < 240
     inner = 56 <= x < 200 and 56 <= y < 200
     dot = (x - 128) ** 2 + (y - 128) ** 2 < 38 ** 2
-    if in_rounded and (not inner or dot):
-        return FG if inner else BG
     if not in_rounded:
         return (0, 0, 0, 0)
-    return BG
+    if inner and not dot:
+        return (*BG, 255)
+    if inner and dot:
+        return (*FG, 255)
+    return (*BG, 255)
 
 
 raw = bytearray()
