@@ -436,6 +436,8 @@ impl App {
                     let parts: Vec<&str> = rest.split_whitespace().collect();
                     if parts.first().map(|p| p.starts_with("ov-")).unwrap_or(false) {
                         self.debug_overlay(&parts);
+                    } else if parts.first().map(|p| p.starts_with("history-")).unwrap_or(false) {
+                        self.debug_history(&parts);
                     } else {
                         self.debug_pin(&parts);
                     }
@@ -443,6 +445,44 @@ impl App {
                     log::warn!("unknown command: {other}");
                 }
             }
+        }
+    }
+
+    /// Debug helper: feed a named keysym into the history browser
+    /// (`debug history-key comma` etc.) for keyboard-less e2e tests.
+    fn debug_history(&mut self, parts: &[&str]) {
+        if let ["history-key", name] = parts {
+            let sym = match *name {
+                "comma" => Some(smithay_client_toolkit::seat::keyboard::Keysym::comma),
+                "period" => Some(smithay_client_toolkit::seat::keyboard::Keysym::period),
+                "left" => Some(smithay_client_toolkit::seat::keyboard::Keysym::Left),
+                "right" => Some(smithay_client_toolkit::seat::keyboard::Keysym::Right),
+                "escape" => Some(smithay_client_toolkit::seat::keyboard::Keysym::Escape),
+                _ => None,
+            };
+            let Some(sym) = sym else {
+                log::warn!("unknown history debug keysym: {name}");
+                return;
+            };
+            if self.history_ui.is_none() {
+                log::warn!("history not open");
+                return;
+            }
+            let mods = crate::app::Modifiers::default();
+            self.history_key(
+                smithay_client_toolkit::seat::keyboard::KeyEvent {
+                    time: 0,
+                    raw_code: 0,
+                    keysym: sym,
+                    utf8: None,
+                },
+                mods,
+            );
+            if let Some(ui) = self.history_ui.as_ref() {
+                log::info!("history selected: {} / {}", ui.selected + 1, ui.entries.len());
+            }
+        } else {
+            log::warn!("unknown history debug command: {parts:?}");
         }
     }
 

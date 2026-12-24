@@ -505,6 +505,21 @@ impl App {
             Keysym::Escape => self.close_history(),
             Keysym::Return | Keysym::KP_Enter => self.history_copy_selected(),
             Keysym::Delete | Keysym::BackSpace => self.history_delete_selected(),
+            // 逗号 / 句号：上一张 / 下一张（与方向键等价）
+            Keysym::comma if count > 0 => {
+                if let Some(ui) = self.history_ui.as_mut() {
+                    ui.selected = ui.selected.saturating_sub(1);
+                    ui.dirty = true;
+                }
+                self.history_ensure_visible();
+            }
+            Keysym::period if count > 0 => {
+                if let Some(ui) = self.history_ui.as_mut() {
+                    ui.selected = (ui.selected + 1).min(count - 1);
+                    ui.dirty = true;
+                }
+                self.history_ensure_visible();
+            }
             Keysym::Left if count > 0 => {
                 if let Some(ui) = self.history_ui.as_mut() {
                     ui.selected = ui.selected.saturating_sub(1);
@@ -770,7 +785,7 @@ fn draw_history(ctx: &CairoContext, ui: &HistoryUi, dark: bool) {
     // Hint on the left.
     draw_text(
         ctx,
-        "双击复制 · 方向键选择",
+        "双击复制 · 方向键或逗号/句号选择",
         PAD,
         h - FOOTER_H + 20.0,
         12.5,
