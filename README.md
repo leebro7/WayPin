@@ -2,7 +2,11 @@
 
 Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 深度调优。纯 Rust 实现（smithay-client-toolkit + cairo/pango），无 X11 依赖。
 
-> 📖 **文档**：[安装教程](docs/INSTALL.md) · [使用说明](docs/USAGE.md) · [Agent 指南](docs/AGENT.md) · [项目架构](docs/ARCHITECTURE.md)
+> 📖 **文档**
+>
+> 使用：[安装教程](docs/INSTALL.md) · [使用说明](docs/USAGE.md) · [Agent 指南](docs/AGENT.md)
+>
+> 技术：[项目架构](docs/ARCHITECTURE.md) · [Wayland 协议要点](docs/PROTOCOLS.md) · [打码规则引擎](docs/REDACT_RULES.md) · [PicGo 集成协议](docs/PICGO.md) · [调试指南](docs/DEBUG.md)
 
 ## 功能
 
