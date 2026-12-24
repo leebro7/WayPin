@@ -2,7 +2,11 @@
 
 Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 调优。
 
+> 📚 文档导航：[安装教程](INSTALL.md) · [使用说明](USAGE.md) · [架构](ARCHITECTURE.md) · [Agent 指南](AGENT.md)
+
 ## 安装
+
+详细安装步骤（发行包 / 源码 / 排障）见 [INSTALL.md](INSTALL.md)。
 
 ### 依赖
 
