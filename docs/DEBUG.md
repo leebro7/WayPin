@@ -34,6 +34,7 @@ waypin status     # MCP 工具也有同名 waypin_status
 | `debug ov-type text` | 注入文本到文字工具 |
 | `debug ov-toolbar name` | 点工具栏按钮（`pin` / `copy` / `upload` / `redact` / `save` …；需先有选区） |
 | `debug ov-autoredact` | 触发隐私打码扫描（等价 Ctrl+D） |
+| `debug ov-key ctrl+q` | 识别选区二维码（等价 Ctrl+Q）；debug 键名支持 `q` |
 | `debug ov-state` | 打印 overlay 状态：phase / sel / tool / shapes（含每个 shape 的几何与 fill） |
 
 ### 贴图（pin）
@@ -58,6 +59,21 @@ waypin debug ov-start 100 100 200 150
 waypin debug ov-autoredact; sleep 3
 waypin debug ov-state        # shapes=6 fill=true …
 ```
+
+## 二维码识别测试
+
+测试素材可直接用 `qrencode` 生成（仓库内置 `tests/data/qr_hello.png`，内容 `https://github.com/leebro7/WayPin`）：
+
+```sh
+qrencode -s 8 -m 4 -o /tmp/qr.png "https://example.com"
+waypin qr /tmp/qr.png                 # 纯文件解码
+waypin qr /tmp/qr.png --json          # 含 x/y/width/height/version
+wl-copy --type image/png < /tmp/qr.png && waypin qr   # 剪贴板图片
+```
+
+e2e（daemon）：把图片用外部看图程序全屏显示（如 `gwenview --fullscreen /tmp/qr.png`，WayPin 截图会排除自身窗口），`waypin capture` → `waypin debug ov-start 0 0 4600 1920` → `waypin debug ov-key ctrl+q` → 剪贴板应为二维码内容；`debug ov-key esc` 关闭 overlay。
+
+MCP：`waypin_qr {path|clipboard|region}` 返回 `count/text/codes[]` JSON。
 
 ## 打码扫描调试
 

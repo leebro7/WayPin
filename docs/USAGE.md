@@ -61,6 +61,7 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 |---|---|
 | 滚轮 | 缩放 |
 | `Ctrl+O` | OCR 识别贴图文字 |
+| `Ctrl+Q` | 识别二维码（截图选区 / 贴图） |
 | `Ctrl+U` | 上传贴图到图床 |
 | 右键菜单 | 复制/保存/编辑/OCR/上传/关闭等 20 项 |
 | 双击 | 进入编辑模式（可继续标注） |
@@ -86,6 +87,15 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 ### 贴图
 
 `Ctrl+Alt+9` 把剪贴板内容贴到屏幕（支持图片、GIF、颜色文本、HTML、纯文本回退链）。滚轮缩放，右键菜单可旋转/翻转/调透明度/继续标注/OCR/上传。
+
+### 二维码识别
+
+- 截图标注阶段按 `Ctrl+Q`：识别选区里的二维码，内容复制到剪贴板并弹通知
+- 贴图按 `Ctrl+Q`（编辑和非编辑状态均可）
+- 托盘菜单 → 识别二维码（剪贴板图片）
+- 命令行：`waypin qr 图片.png` 或 `waypin qr`（读剪贴板图片），`--json` 输出内容 + 像素坐标/版本
+- 纯 Rust 离线解码（`rqrr`），无外部依赖；支持一张图多个二维码（换行连接），小图自动 2× 放大重试
+- MCP：`waypin_qr {path|clipboard|region}`；IPC：`qr-clipboard`
 
 ### OCR 文字识别
 
@@ -136,7 +146,7 @@ upload_timeout_secs = 60      # 5–300
 }
 ```
 
-12 个工具：`waypin_screenshot`、`waypin_ocr`、`waypin_color_at`、`waypin_pin`、`waypin_history_list`、`waypin_history_get`、`waypin_ui_action`、`waypin_status`、`waypin_upload`、`waypin_redact_scan` 等。`region` 支持 `coordinate_space` 双坐标系（`screenshot` 相对全工作区截图 / `absolute` 桌面绝对坐标）。架构细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+13 个工具：`waypin_screenshot`、`waypin_ocr`、`waypin_qr`、`waypin_color_at`、`waypin_pin`、`waypin_history_list`、`waypin_history_get`、`waypin_ui_action`、`waypin_status`、`waypin_upload`、`waypin_redact_scan` 等。`region` 支持 `coordinate_space` 双坐标系（`screenshot` 相对全工作区截图 / `absolute` 桌面绝对坐标）。架构细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 配置
 

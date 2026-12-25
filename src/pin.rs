@@ -1728,6 +1728,13 @@ impl App {
         self.start_ocr_frame(frame, "贴图");
     }
 
+    /// Decode QR codes in the pin's current frame and copy the payload(s).
+    fn pin_qr(&mut self, i: usize) {
+        let Some(pin) = self.pins.get(i) else { return };
+        let frame = pin.frame.clone();
+        self.qr_frame(frame, "贴图");
+    }
+
     fn pin_duplicate(&mut self, i: usize) {
         let Some(pin) = self.pins.get(i) else { return };
         let center = (
@@ -1848,6 +1855,10 @@ impl App {
             }
             if ctrl && matches!(sym, Keysym::o | Keysym::O) {
                 self.pin_ocr(i);
+                return;
+            }
+            if ctrl && matches!(sym, Keysym::q | Keysym::Q) {
+                self.pin_qr(i);
                 return;
             }
             if sym == Keysym::Escape {
@@ -1998,6 +2009,10 @@ impl App {
         // Normal (non-editing) pin shortcuts.
         if ctrl && matches!(sym, Keysym::o | Keysym::O) {
             self.pin_ocr(i);
+            return;
+        }
+        if ctrl && matches!(sym, Keysym::q | Keysym::Q) {
+            self.pin_qr(i);
             return;
         }
         if ctrl && matches!(sym, Keysym::u | Keysym::U) {

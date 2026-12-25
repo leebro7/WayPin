@@ -352,6 +352,20 @@ fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "waypin_qr",
+            "description": "二维码识别：解码图片里的二维码（QR Code），返回二维码内容与图片像素坐标。三选一：path 识别本地图片文件；region 截取当前屏幕区域后识别；clipboard=true 或都不传时识别剪贴板里的图片。全部在本机完成（纯 Rust 解码，无需联网或外部程序）。不会修改剪贴板。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "本地图片文件路径"},
+                    "clipboard": {"type": "boolean", "default": false, "description": "识别剪贴板图片"},
+                    "region": region_schema,
+                    "coordinate_space": coordinate_space_schema("screenshot")
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "waypin_color_at",
             "description": "截取当前屏幕并读取指定坐标处的像素颜色，返回 #RRGGBB、#RRGGBBAA、RGB 分量、截图尺寸，以及同一位置的相对截图坐标（relative）和绝对坐标（absolute）。x/y 默认按相对截图坐标解释，可传 coordinate_space=absolute 使用桌面绝对坐标。",
             "inputSchema": {
@@ -512,6 +526,7 @@ fn run_tool(name: &str, args: &Value) -> Result<Vec<Value>> {
     match name {
         "waypin_screenshot" => tool_screenshot(args),
         "waypin_ocr" => tool_ocr(args),
+        "waypin_qr" => tool_qr(args),
         "waypin_color_at" => tool_color_at(args),
         "waypin_redact_scan" => tool_redact_scan(args),
         "waypin_upload" => tool_upload(args),
@@ -814,6 +829,67 @@ fn tool_ocr(args: &Value) -> Result<Vec<Value>> {
     let chars = text.chars().filter(|c| !c.is_whitespace()).count();
     log::info!("mcp ocr ({source}): {chars} chars");
     Ok(vec![json!({"type": "text", "text": text})])
+}
+
+fn tool_qr(args: &Value) -> Result<Vec<Value>> {
+    let path = get_str(args, "path")?;
+    let use_clipboard = get_bool(args, "clipboard", false)?;
+    let region = parse_region(args, "region")?;
+    let space = parse_coordinate_space(args, CoordinateSpace::Screenshot)?;
+    let modes =
+        usize::from(path.is_some()) + usize::from(use_clipboard) + usize::from(region.is_some());
+    if modes > 1 {
+        bail!("path、clipboard、region 只能指定一个");
+    }
+
+    let (frame, source) = if let Some(p) = path {
+        let abs = std::fs::canonicalize(p).with_context(|| format!("找不到图片文件: {p}"))?;
+        let frame =
+            Frame::from_file(&abs).with_context(|| format!("读取图片失败: {}", abs.display()))?;
+        (frame, format!("file:{}", abs.display()))
+    } else if let Some(r) = region {
+        let full = crate::capture::capture_workspace().context("截取屏幕失败")?;
+        let xf = CoordinateTransform::from_frame(&full);
+        let resolved = xf.resolve_region(&r, space)?;
+        (crop_region(&full, &resolved)?, "region".to_string())
+    } else {
+        let frame = clipboard::paste_image_frame()
+            .context("剪贴板里没有可识别的图片（或传入 path / region）")?;
+        (frame, "clipboard".to_string())
+    };
+
+    let hits = crate::qr::scan_frame(&frame);
+    if hits.is_empty() {
+        bail!("未识别到二维码");
+    }
+    log::info!("mcp qr ({source}): {} code(s)", hits.len());
+    let codes: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            json!({
+                "text": h.text,
+                "x": h.x,
+                "y": h.y,
+                "width": h.width,
+                "height": h.height,
+                "version": h.version,
+                "ecc_level": h.ecc_level,
+            })
+        })
+        .collect();
+    let text = hits
+        .iter()
+        .map(|h| h.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(vec![json!({
+        "type": "text",
+        "text": serde_json::to_string(&json!({
+            "count": codes.len(),
+            "text": text,
+            "codes": codes,
+        }))?
+    })])
 }
 
 fn tool_redact_scan(args: &Value) -> Result<Vec<Value>> {
@@ -1125,10 +1201,11 @@ fn tool_ui_action(args: &Value) -> Result<Vec<Value>> {
         "settings" => "settings",
         "pin-clipboard" => "pin-clipboard",
         "ocr-clipboard" => "ocr-clipboard",
+        "qr-clipboard" => "qr-clipboard",
         "upload-clipboard" => "upload-clipboard",
         "close-popups" => "close-popups",
         other => bail!(
-            "未知 action: {other}（可用: capture, pick-color, history, settings, pin-clipboard, ocr-clipboard, upload-clipboard, close-popups）"
+            "未知 action: {other}（可用: capture, pick-color, history, settings, pin-clipboard, ocr-clipboard, qr-clipboard, upload-clipboard, close-popups）"
         ),
     };
     let was_running = crate::ipc::is_running();
@@ -1183,7 +1260,7 @@ mod tests {
     #[test]
     fn tool_definitions_are_unique_and_object_schemas() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), 12);
+        assert_eq!(defs.len(), 13);
         let mut names = std::collections::HashSet::new();
         for def in defs {
             let name = def["name"].as_str().unwrap();

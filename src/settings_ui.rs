@@ -1892,8 +1892,8 @@ fn draw_settings(ctx: &CairoContext, ui: &SettingsUi) {
             "标注 / 贴图编辑：1 / 2 线宽 · [ ] 或滚轮同效 · G 填充 / 矩形填充 / 文字背景",
             "标注 / 贴图编辑：Ctrl+1…6 固定色 · Ctrl+7 临时色 · Ctrl+8 色盘取色",
             "标注 / 贴图编辑：Ctrl+Z 撤销 · Ctrl+Y 重做 · Ctrl+Shift+Z 移除所有标注",
-            "截图：拖动框选 · 单击选中元素/整屏 · Ctrl+O 识别选区文字 · Enter 复制",
-            "贴图浏览：空格修补 · Ctrl+O 识别文字 · Ctrl+G 分组 · , / . 切 GIF 帧 · Ctrl+Space 播放",
+            "截图：拖动框选 · 单击选中元素/整屏 · Ctrl+O 识别选区文字 · Ctrl+Q 识别二维码 · Enter 复制",
+            "贴图浏览：空格修补 · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · Ctrl+G 分组 · , / . 切 GIF 帧 · Ctrl+Space 播放",
             "贴图浏览：左/右键菜单 · 1/2 旋转 · 3/4 翻转",
             "历史：方向键选择 · Enter 复制 · Ctrl+P 贴图 · R 回放 · Del 删除",
         ];

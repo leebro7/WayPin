@@ -1180,6 +1180,11 @@ impl App {
                     self.overlay_ocr_selection();
                     return;
                 }
+                // QR code recognition on the selected region (copies payload).
+                if ctrl && matches!(sym, Keysym::q | Keysym::Q) {
+                    self.overlay_qr_selection();
+                    return;
+                }
                 if sym == Keysym::Return || sym == Keysym::KP_Enter {
                     if o.config.auto_copy {
                         self.overlay_confirm(Confirm::Copy);
@@ -1394,6 +1399,33 @@ impl App {
                 .crop(x0 as i64, y0 as i64, (x1 - x0) as u32, (y1 - y0) as u32)
         };
         self.start_ocr_frame(crop, "选区");
+    }
+
+    /// Decode QR codes in the selected region of the frozen screenshot and
+    /// copy the payload(s) to the clipboard (Ctrl+Q).
+    fn overlay_qr_selection(&mut self) {
+        let crop = {
+            let Some(o) = self.overlays.as_ref() else {
+                return;
+            };
+            if o.phase != Phase::Annotating {
+                return;
+            }
+            let Some((rx, ry, rw, rh)) = o.sel_img_rect() else {
+                return;
+            };
+            let x0 = rx
+                .round()
+                .clamp(0.0, (o.base.width.saturating_sub(1)) as f64);
+            let y0 = ry
+                .round()
+                .clamp(0.0, (o.base.height.saturating_sub(1)) as f64);
+            let x1 = (rx + rw).round().clamp(x0 + 1.0, o.base.width as f64);
+            let y1 = (ry + rh).round().clamp(y0 + 1.0, o.base.height as f64);
+            o.base
+                .crop(x0 as i64, y0 as i64, (x1 - x0) as u32, (y1 - y0) as u32)
+        };
+        self.qr_frame(crop, "选区");
     }
 
     /// Run the local privacy scanner on the current selection and drop
@@ -2039,6 +2071,7 @@ impl App {
             "8" => Keysym::_8,
             "r" => Keysym::r,
             "o" => Keysym::o,
+            "q" => Keysym::q,
             "a" => Keysym::a,
             "p" => Keysym::p,
             "h" => Keysym::h,
@@ -2362,7 +2395,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                     "拖动框选 · C 复制颜色(HEX+RGBA) · Enter 整屏复制 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) => {
-                    "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+O 识别文字 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
+                    "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
                 }
             }
         };

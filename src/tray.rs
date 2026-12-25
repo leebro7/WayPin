@@ -58,6 +58,12 @@ impl ksni::Tray for WayPinTray {
             }
             .into(),
             StandardItem {
+                label: "识别二维码（剪贴板图片）".into(),
+                activate: cmd("qr-clipboard"),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: "上传到图床（剪贴板图片）".into(),
                 activate: cmd("upload-clipboard"),
                 ..Default::default()

@@ -18,6 +18,7 @@ mod ocr_api;
 mod overlay;
 mod picgo;
 mod pin;
+mod qr;
 mod redact;
 mod save;
 mod settings_ui;
@@ -38,7 +39,7 @@ use std::time::Duration;
 #[command(
     name = "waypin",
     version,
-    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / OCR 工具"
+    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / OCR / 二维码识别工具"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -60,6 +61,14 @@ enum Commands {
     Ocr {
         /// 图片文件路径；省略则识别剪贴板里的图片
         file: Option<String>,
+    },
+    /// 识别二维码：解码图片文件或剪贴板图片里的二维码并输出内容
+    Qr {
+        /// 图片文件路径；省略则识别剪贴板里的图片
+        file: Option<String>,
+        /// 以 JSON 输出（含二维码位置与版本）
+        #[arg(long)]
+        json: bool,
     },
     /// 上传图片到 PicGo 图床（HTTP 服务优先，失败回退 PicGo-Core CLI），输出链接并复制
     Upload {
@@ -140,6 +149,7 @@ fn run(cmd: Commands) -> Result<()> {
             None => send_or_start("pin-clipboard"),
         },
         Commands::Ocr { file } => run_ocr_cli(file),
+        Commands::Qr { file, json } => run_qr_cli(file, json),
         Commands::Upload {
             file,
             format,
@@ -230,6 +240,32 @@ fn run_ocr_cli(file: Option<String>) -> Result<()> {
     let png = frame.to_png().context("编码图片失败")?;
     let text = ocr::recognize_png(&png).context("文字识别失败")?;
     println!("{text}");
+    Ok(())
+}
+
+/// CLI QR recognition: decode QR codes from an image file or clipboard image.
+fn run_qr_cli(file: Option<String>, json: bool) -> Result<()> {
+    init_logging();
+    let frame = match file {
+        Some(f) => {
+            let abs = std::fs::canonicalize(&f).with_context(|| format!("找不到图片文件: {f}"))?;
+            frame::Frame::from_file(&abs)
+                .with_context(|| format!("读取图片失败: {}", abs.display()))?
+        }
+        None => clipboard::paste_image_frame()
+            .context("剪贴板里没有可识别的图片（或传入图片文件路径）")?,
+    };
+    let hits = qr::scan_frame(&frame);
+    if hits.is_empty() {
+        bail!("未识别到二维码");
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&hits)?);
+    } else {
+        for h in hits {
+            println!("{}", h.text);
+        }
+    }
     Ok(())
 }
 

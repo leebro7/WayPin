@@ -13,15 +13,16 @@
 }
 ```
 
-要求 daemon 正在运行（`waypin start`）。MCP stdio 服务与 daemon 通过 Unix socket IPC 通信；部分工具（`waypin_upload`、`waypin_redact_scan`、`waypin_ocr` 的 path/clipboard 模式）独立于 daemon 直接执行。
+要求 daemon 正在运行（`waypin start`）。MCP stdio 服务与 daemon 通过 Unix socket IPC 通信；部分工具（`waypin_upload`、`waypin_redact_scan`、`waypin_qr`、`waypin_ocr` 的 path/clipboard 模式）独立于 daemon 直接执行。
 
-## 工具速查（12 个）
+## 工具速查（13 个）
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
 | `waypin_screenshot` | 截取全工作区，返回图 + 元数据 | `region`、`coordinate_space`、`save` |
 | `waypin_ocr` | OCR 识别图片/屏幕区域/剪贴板图片 | `path`/`clipboard`/`region` 三选一 |
 | `waypin_redact_scan` | 隐私敏感信息扫描，返回遮挡矩形 | 同上三选一 |
+| `waypin_qr` | 二维码解码，返回内容与图片像素坐标 | 同上三选一；纯本地无需外部程序 |
 | `waypin_upload` | 上传到用户 PicGo 图床 | 同上三选一；`format`、`copy` |
 | `waypin_color_at` | 指定像素取色 | `x`、`y`、`coordinate_space` |
 | `waypin_pin` | 贴图到屏幕 | `path`/`clipboard`；`x`/`y`（默认 absolute） |

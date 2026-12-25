@@ -371,6 +371,7 @@ impl App {
             "pick-color" | "pick" => self.start_pick_color(),
             "pin-clipboard" => self.pin_from_clipboard(),
             "ocr-clipboard" => self.ocr_clipboard(),
+            "qr-clipboard" => self.qr_clipboard(),
             "upload-clipboard" => self.upload_clipboard(),
             cmd if cmd.starts_with("redact-apply ") => {
                 match serde_json::from_str::<RedactApply>(&cmd["redact-apply ".len()..]) {
@@ -495,6 +496,51 @@ impl App {
             Err(e) => {
                 log::warn!("ocr clipboard: {e:#}");
                 notify::notify("WayPin 文字识别", "剪贴板里没有可识别的图片");
+            }
+        }
+    }
+
+    /// Recognize QR codes in the clipboard image and copy payloads (IPC `qr-clipboard`).
+    pub fn qr_clipboard(&mut self) {
+        match clipboard::paste_image_frame() {
+            Ok(frame) => self.qr_frame(frame, "剪贴板图片"),
+            Err(e) => {
+                log::warn!("qr clipboard: {e:#}");
+                notify::notify("WayPin 二维码识别", "剪贴板里没有可识别的图片");
+            }
+        }
+    }
+
+    /// Decode QR codes in `frame` synchronously, copy the payload(s) and notify.
+    pub fn qr_frame(&mut self, frame: crate::frame::Frame, source: &str) {
+        let hits = crate::qr::scan_frame(&frame);
+        if hits.is_empty() {
+            log::info!("qr ({source}): no QR code found");
+            notify::notify("WayPin 二维码识别", &format!("{source}中未识别到二维码"));
+            return;
+        }
+        let text = hits
+            .iter()
+            .map(|h| h.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        match clipboard::copy_text(&text) {
+            Ok(()) => {
+                log::info!("qr ({source}): {} code(s), {} chars copied", hits.len(), text.chars().count());
+                let prev = crate::ocr::preview(&text, 72);
+                let body = if hits.len() > 1 {
+                    format!("{} 个二维码 · {prev}", hits.len())
+                } else {
+                    prev
+                };
+                notify::notify("已识别二维码并复制", &body);
+            }
+            Err(e) => {
+                log::warn!("qr copy failed: {e:#}");
+                notify::notify(
+                    "WayPin 二维码识别",
+                    &format!("已识别二维码，但复制到剪贴板失败：{e:#}"),
+                );
             }
         }
     }

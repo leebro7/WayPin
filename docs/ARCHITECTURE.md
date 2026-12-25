@@ -90,6 +90,7 @@ flowchart TB
 | `capture.rs` | 375 | 截图后端（KWin ScreenShot2 / wlr-screencopy），自动排除自身窗口 |
 | `frame.rs` | 510 | RGBA 图像缓冲，cairo surface / PNG 编解码、裁剪 |
 | `detect.rs` | 320 | 截图内 UI 元素检测（框选吸附） |
+| `qr.rs` | 二维码识别（`rqrr` 纯 Rust 解码，多码/2× 放大回退） |
 | `redact.rs` | 400 | 隐私打码规则引擎：18 类规则 + 边界校验 + 框合并 |
 | `ocr.rs` / `ocr_api.rs` | 740 | 本地 tesseract（TSV 词级坐标）+ 可插拔远程 OCR API |
 | `picgo.rs` | 1310 | PicGo 上传：HTTP 服务（heartbeat/鉴权/curl）+ CLI 回退 + 链接格式化 |
@@ -97,7 +98,7 @@ flowchart TB
 | `config.rs` | 740 | TOML 配置：加载、sanitize、持久化 |
 | `hotkeys.rs` | 250 | XDG Portal GlobalShortcuts 绑定 |
 | `tray.rs` / `notify.rs` / `ipc.rs` / `save.rs` / `history.rs` | — | 托盘、通知、单实例 IPC、保存辅助 |
-| `mcp.rs` | 1330 | MCP stdio 服务：12 个 `waypin_*` 工具 |
+| `mcp.rs` | 1330 | MCP stdio 服务：13 个 `waypin_*` 工具 |
 | `deploy/xiaomi-ocr/` | — | 可选远程 OCR 的 Docker 部署（ollama + bridge） |
 
 ## 关键设计
