@@ -15,7 +15,7 @@ Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对
 - **取色器**：放大镜取色，复制 `#RRGGBB[AA]` + `rgba()`；`Shift+左键` 仅复制 HEX、`Shift+右键` 仅复制 RGB
 - **隐私自动打码**：本地 Tesseract 词级 OCR + 正则规则识别手机号/身份证/银行卡/邮箱/IP/API 密钥/JWT/网址/验证码/微信号/QQ/订单号/密码/姓名/地址等，一键生成不透明纯色遮挡矩形（全程本机，无外传）
 - **OCR 文字识别**：本地 tesseract（自动下载中文语言包），可配置远程 OCR API
-- **二维码识别**：纯 Rust 解码（`rqrr`，本地离线），截图选区 `Ctrl+Q`、贴图 `Ctrl+Q`、托盘或 `waypin qr`，识别后自动复制内容
+- **二维码识别**：纯 Rust 解码（`rqrr`，本地离线），截图选区 `Ctrl+Q`、贴图 `Ctrl+Q`、托盘或 `waypin qr`，识别后自动复制内容；可选自动用浏览器打开 http/https 链接（WaySetting 开关，命令默认 `xdg-open`，可自定义）
 - **PicGo 图床上传**：截图/贴图/历史/托盘/CLI/MCP 六入口一键上传，HTTP 服务优先、PicGo-Core CLI 回退，按 PicGo `pasteStyle` 自动复制 URL/Markdown/HTML
 - **历史记录**：回放、贴图、复制、上传
 - **MCP 服务**：`waypin mcp` 提供 13 个 `waypin_*` 工具，供 AI agent 调用（截图/OCR/取色/贴图/上传/打码扫描/双坐标系）
@@ -53,7 +53,7 @@ KDE 下 KWin ScreenShot2 授权需要安装 desktop 文件：
 waypin upload [file] [--format url|markdown|html] [--no-copy]  # 上传图床
 waypin redact-scan [file]                                       # 隐私打码扫描（输出 JSON 遮挡框）
 waypin ocr [file]                                               # 文字识别
-waypin qr [file] [--json]                                       # 识别二维码
+waypin qr [file] [--json] [--open]                              # 识别二维码，--open 用浏览器打开链接
 waypin config                                                   # 打印配置（密钥打码）
 waypin mcp                                                      # MCP stdio 服务
 waypin doctor                                                   # 环境诊断

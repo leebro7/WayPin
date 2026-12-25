@@ -93,9 +93,10 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 - 截图标注阶段按 `Ctrl+Q`：识别选区里的二维码，内容复制到剪贴板并弹通知
 - 贴图按 `Ctrl+Q`（编辑和非编辑状态均可）
 - 托盘菜单 → 识别二维码（剪贴板图片）
-- 命令行：`waypin qr 图片.png` 或 `waypin qr`（读剪贴板图片），`--json` 输出内容 + 像素坐标/版本
+- 命令行：`waypin qr 图片.png` 或 `waypin qr`（读剪贴板图片），`--json` 输出内容 + 像素坐标/版本，`--open` 立即用浏览器打开 http/https 链接
 - 纯 Rust 离线解码（`rqrr`），无外部依赖；支持一张图多个二维码（换行连接），小图自动 2× 放大重试
 - MCP：`waypin_qr {path|clipboard|region}`；IPC：`qr-clipboard`
+- **可选自动打开浏览器**：WaySetting →「截图与标注」打开「识别二维码后打开链接（浏览器）」（配置 `qr_open_url = true`，默认关闭）。仅对 `http://` / `https://` 链接生效，内容照常复制到剪贴板。打开命令 `qr_open_cmd` 默认 `xdg-open`，可改成 `firefox`、`google-chrome` 或带参数的命令（按空白分词，URL 作为最后一个参数追加，不经过 shell）；命令找不到时不阻塞，仅日志警告。
 
 ### OCR 文字识别
 

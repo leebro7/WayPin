@@ -86,9 +86,11 @@ pub enum SettingId {
     HotkeyPickColor,
     HotkeyPinClipboard,
     HotkeyHistory,
+    QrOpenUrl,
+    QrOpenCmd,
 }
 
-const ALL_SETTINGS: [SettingId; 29] = [
+const ALL_SETTINGS: [SettingId; 31] = [
     SettingId::SaveDir,
     SettingId::FilenameTemplate,
     SettingId::Format,
@@ -118,6 +120,8 @@ const ALL_SETTINGS: [SettingId; 29] = [
     SettingId::HotkeyPickColor,
     SettingId::HotkeyPinClipboard,
     SettingId::HotkeyHistory,
+    SettingId::QrOpenUrl,
+    SettingId::QrOpenCmd,
 ];
 
 pub const GENERAL_ROWS: [SettingId; 11] = [
@@ -134,7 +138,7 @@ pub const GENERAL_ROWS: [SettingId; 11] = [
     SettingId::Theme,
 ];
 
-pub const CAPTURE_ROWS: [SettingId; 8] = [
+pub const CAPTURE_ROWS: [SettingId; 10] = [
     SettingId::EdgeSnap,
     SettingId::Magnifier,
     SettingId::DefaultWidth,
@@ -143,6 +147,8 @@ pub const CAPTURE_ROWS: [SettingId; 8] = [
     SettingId::PinShadow,
     SettingId::PinBorder,
     SettingId::PinOpacity,
+    SettingId::QrOpenUrl,
+    SettingId::QrOpenCmd,
 ];
 
 pub const UPLOAD_ROWS: [SettingId; 6] = [
@@ -213,7 +219,8 @@ fn kind(id: SettingId) -> Kind {
         | SettingId::EdgeSnap
         | SettingId::Magnifier
         | SettingId::PinShadow
-        | SettingId::PinBorder => Kind::Toggle,
+        | SettingId::PinBorder
+        | SettingId::QrOpenUrl => Kind::Toggle,
         SettingId::Format
         | SettingId::Theme
         | SettingId::DefaultColor
@@ -229,7 +236,8 @@ fn kind(id: SettingId) -> Kind {
         | SettingId::FilenameTemplate
         | SettingId::PicgoServerUrl
         | SettingId::PicgoConfig
-        | SettingId::PicgoCliPath => Kind::Text,
+        | SettingId::PicgoCliPath
+        | SettingId::QrOpenCmd => Kind::Text,
         SettingId::HotkeyCapture
         | SettingId::HotkeyPickColor
         | SettingId::HotkeyPinClipboard
@@ -268,6 +276,8 @@ fn row_label(id: SettingId) -> &'static str {
         SettingId::HotkeyPickColor => "取色",
         SettingId::HotkeyPinClipboard => "贴图（剪贴板）",
         SettingId::HotkeyHistory => "历史记录",
+        SettingId::QrOpenUrl => "识别二维码后打开链接（浏览器）",
+        SettingId::QrOpenCmd => "打开链接命令（默认 xdg-open）",
     }
 }
 
@@ -282,6 +292,7 @@ fn toggle_value(cfg: &Config, id: SettingId) -> bool {
         SettingId::Magnifier => cfg.magnifier,
         SettingId::PinShadow => cfg.pin_shadow,
         SettingId::PinBorder => cfg.pin_border,
+        SettingId::QrOpenUrl => cfg.qr_open_url,
         _ => false,
     }
 }
@@ -296,6 +307,7 @@ fn set_toggle(cfg: &mut Config, id: SettingId, v: bool) {
         SettingId::Magnifier => cfg.magnifier = v,
         SettingId::PinShadow => cfg.pin_shadow = v,
         SettingId::PinBorder => cfg.pin_border = v,
+        SettingId::QrOpenUrl => cfg.qr_open_url = v,
         _ => {}
     }
 }
@@ -445,6 +457,7 @@ fn field_text(cfg: &Config, id: SettingId) -> &str {
         SettingId::PicgoServerUrl => &cfg.picgo_server_url,
         SettingId::PicgoConfig => &cfg.picgo_config,
         SettingId::PicgoCliPath => &cfg.picgo_cli_path,
+        SettingId::QrOpenCmd => &cfg.qr_open_cmd,
         _ => "",
     }
 }
@@ -456,6 +469,7 @@ fn field_text_mut(cfg: &mut Config, id: SettingId) -> Option<&mut String> {
         SettingId::PicgoServerUrl => Some(&mut cfg.picgo_server_url),
         SettingId::PicgoConfig => Some(&mut cfg.picgo_config),
         SettingId::PicgoCliPath => Some(&mut cfg.picgo_cli_path),
+        SettingId::QrOpenCmd => Some(&mut cfg.qr_open_cmd),
         _ => None,
     }
 }

@@ -6,7 +6,8 @@
 //! at 2× so tiny QR codes (e.g. 40 px in a corner) still decode.
 
 use crate::frame::Frame;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use std::process::{Command, Stdio};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -132,6 +133,68 @@ pub fn recognize_frame(frame: &Frame) -> Result<String> {
         .join("\n"))
 }
 
+/// Return the decoded payloads that look like web links (http/https only).
+pub fn web_urls(hits: &[QrHit]) -> Vec<String> {
+    let mut out = Vec::new();
+    for h in hits {
+        let t = h.text.trim();
+        let lower = t.to_ascii_lowercase();
+        if (lower.starts_with("http://") || lower.starts_with("https://"))
+            && !t.chars().any(|c| c.is_control())
+            && !out.contains(&t.to_string())
+        {
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+/// Launch `url` with the configured opener command (default `xdg-open`).
+///
+/// The command string is split on ASCII whitespace into program + fixed
+/// arguments; the URL is appended as one final argument (never passed through
+/// a shell, so arbitrary payload text cannot inject commands). The child is
+/// spawned detached and reaped on a short-lived helper thread.
+pub fn open_url(url: &str, opener: &str) -> Result<()> {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        bail!("只支持用浏览器打开 http/https 链接");
+    }
+    if url.chars().any(|c| c.is_control()) {
+        bail!("链接包含控制字符，已拒绝打开");
+    }
+    let cmd = opener.trim();
+    let cmd = if cmd.is_empty() { "xdg-open" } else { cmd };
+    let mut parts = cmd.split_whitespace();
+    let prog = parts.next().ok_or_else(|| anyhow!("打开链接的命令为空"))?;
+    let mut child = Command::new(prog)
+        .args(parts)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("启动浏览器命令失败: {cmd}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Open every http(s) link among `hits`; returns (opened, errors).
+pub fn open_hits(hits: &[QrHit], opener: &str) -> (Vec<String>, Vec<String>) {
+    let mut opened = Vec::new();
+    let mut errors = Vec::new();
+    for url in web_urls(hits) {
+        match open_url(&url, opener) {
+            Ok(()) => opened.push(url),
+            Err(e) => errors.push(format!("{url}: {e:#}")),
+        }
+    }
+    (opened, errors)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +214,25 @@ mod tests {
         assert!(!hits.is_empty(), "expected at least one QR");
         assert_eq!(hits[0].text, "https://github.com/leebro7/WayPin");
         assert!(hits[0].width >= 20 && hits[0].height >= 20);
+    }
+
+    #[test]
+    fn web_urls_filters_non_links_and_dupes() {
+        let hits = vec![
+            QrHit { text: "https://example.com/a".into(), x: 0, y: 0, width: 1, height: 1, version: 1, ecc_level: 0 },
+            QrHit { text: "plain text".into(), x: 0, y: 0, width: 1, height: 1, version: 1, ecc_level: 0 },
+            QrHit { text: "http://example.com/b".into(), x: 0, y: 0, width: 1, height: 1, version: 1, ecc_level: 0 },
+            QrHit { text: "https://example.com/a".into(), x: 0, y: 0, width: 1, height: 1, version: 1, ecc_level: 0 },
+            QrHit { text: "javascript:alert(1)".into(), x: 0, y: 0, width: 1, height: 1, version: 1, ecc_level: 0 },
+        ];
+        assert_eq!(web_urls(&hits), vec!["https://example.com/a", "http://example.com/b"]);
+    }
+
+    #[test]
+    fn open_url_rejects_non_web_schemes() {
+        assert!(open_url("file:///etc/passwd", "true").is_err());
+        assert!(open_url("javascript:alert(1)", "true").is_err());
+        assert!(open_url("https://example.com", "true").is_ok());
     }
 
     #[test]

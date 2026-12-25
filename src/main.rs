@@ -69,6 +69,9 @@ enum Commands {
         /// 以 JSON 输出（含二维码位置与版本）
         #[arg(long)]
         json: bool,
+        /// 识别到 http/https 链接后用浏览器打开（默认使用配置 qr_open_cmd，默认 xdg-open）
+        #[arg(long)]
+        open: bool,
     },
     /// 上传图片到 PicGo 图床（HTTP 服务优先，失败回退 PicGo-Core CLI），输出链接并复制
     Upload {
@@ -149,7 +152,7 @@ fn run(cmd: Commands) -> Result<()> {
             None => send_or_start("pin-clipboard"),
         },
         Commands::Ocr { file } => run_ocr_cli(file),
-        Commands::Qr { file, json } => run_qr_cli(file, json),
+        Commands::Qr { file, json, open } => run_qr_cli(file, json, open),
         Commands::Upload {
             file,
             format,
@@ -244,7 +247,7 @@ fn run_ocr_cli(file: Option<String>) -> Result<()> {
 }
 
 /// CLI QR recognition: decode QR codes from an image file or clipboard image.
-fn run_qr_cli(file: Option<String>, json: bool) -> Result<()> {
+fn run_qr_cli(file: Option<String>, json: bool, open: bool) -> Result<()> {
     init_logging();
     let frame = match file {
         Some(f) => {
@@ -262,8 +265,23 @@ fn run_qr_cli(file: Option<String>, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&hits)?);
     } else {
-        for h in hits {
+        for h in &hits {
             println!("{}", h.text);
+        }
+    }
+    if open {
+        let cfg = Config::load();
+        let opener = if cfg.qr_open_cmd.trim().is_empty() {
+            "xdg-open".to_string()
+        } else {
+            cfg.qr_open_cmd.clone()
+        };
+        let (opened, errors) = qr::open_hits(&hits, &opener);
+        if opened.is_empty() && errors.is_empty() {
+            eprintln!("未找到可打开的 http/https 链接");
+        }
+        for e in errors {
+            eprintln!("打开链接失败: {e}");
         }
     }
     Ok(())

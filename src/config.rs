@@ -67,6 +67,10 @@ pub struct Config {
     pub upload_copy_format: String,
     /// Upload timeout in seconds (5-300).
     pub upload_timeout_secs: u64,
+    /// Open http(s) links found in QR codes with the system browser.
+    pub qr_open_url: bool,
+    /// Browser opener command used when opening QR links (default xdg-open).
+    pub qr_open_cmd: String,
     /// UI theme: dark | light.
     pub theme: String,
     /// Toast notifications via org.freedesktop.Notifications.
@@ -107,6 +111,8 @@ impl Default for Config {
             picgo_cli_path: String::new(),
             upload_copy_format: "auto".into(),
             upload_timeout_secs: 60,
+            qr_open_url: false,
+            qr_open_cmd: "xdg-open".into(),
             theme: "dark".into(),
             notifications: true,
         }
@@ -224,6 +230,10 @@ impl Config {
             _ => "auto".into(),
         };
         self.upload_timeout_secs = self.upload_timeout_secs.clamp(5, 300);
+        self.qr_open_cmd = self.qr_open_cmd.trim().to_string();
+        if self.qr_open_cmd.is_empty() {
+            self.qr_open_cmd = "xdg-open".into();
+        }
     }
 
     pub fn save_dir_path(&self) -> PathBuf {

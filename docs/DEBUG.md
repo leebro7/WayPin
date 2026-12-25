@@ -75,6 +75,8 @@ e2e（daemon）：把图片用外部看图程序全屏显示（如 `gwenview --f
 
 MCP：`waypin_qr {path|clipboard|region}` 返回 `count/text/codes[]` JSON。
 
+测试自动打开浏览器但不想真的弹窗：把 `qr_open_cmd` 指向记录参数的小脚本（如 `qr_open_cmd = "/tmp/opencode/mock_open.sh"`），CLI 用 `waypin qr x.png --open`，daemon 路径设 `qr_open_url = true` 后跑 `qr-clipboard`，查看脚本日志里的 URL。注意 `qr_open_cmd` 按空白拆词调 `Command`，不经过 shell。
+
 ## 打码扫描调试
 
 ```sh

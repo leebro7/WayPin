@@ -528,11 +528,21 @@ impl App {
             Ok(()) => {
                 log::info!("qr ({source}): {} code(s), {} chars copied", hits.len(), text.chars().count());
                 let prev = crate::ocr::preview(&text, 72);
-                let body = if hits.len() > 1 {
+                let mut body = if hits.len() > 1 {
                     format!("{} 个二维码 · {prev}", hits.len())
                 } else {
                     prev
                 };
+                if self.config.qr_open_url {
+                    let (opened, errors) = crate::qr::open_hits(&hits, &self.config.qr_open_cmd);
+                    if !opened.is_empty() {
+                        log::info!("qr open ({}): {}", self.config.qr_open_cmd, opened.join(" "));
+                        body.push_str(&format!(" · 已用浏览器打开 {}", opened.len()));
+                    }
+                    for e in errors {
+                        log::warn!("qr open failed: {e}");
+                    }
+                }
                 notify::notify("已识别二维码并复制", &body);
             }
             Err(e) => {
