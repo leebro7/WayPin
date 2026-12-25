@@ -61,6 +61,7 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 |---|---|
 | 滚轮 | 缩放 |
 | `Ctrl+O` | OCR 识别贴图文字 |
+| `Ctrl+Space` / `,` `.` | GIF 动图播放暂停 / 上一帧下一帧 |
 | `Ctrl+Q` | 识别二维码（截图选区 / 贴图） |
 | `Ctrl+U` | 上传贴图到图床 |
 | 右键菜单 | 复制/保存/编辑/OCR/上传/关闭等 20 项 |
@@ -86,7 +87,15 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 
 ### 贴图
 
-`Ctrl+Alt+9` 把剪贴板内容贴到屏幕（支持图片、GIF、颜色文本、HTML、纯文本回退链）。滚轮缩放，右键菜单可旋转/翻转/调透明度/继续标注/OCR/上传。
+`Ctrl+Alt+9` 把剪贴板内容贴到屏幕（支持图片、GIF、颜色文本、HTML、纯文本回退链）。`waypin pin 图片.gif` 或 MCP `waypin_pin {path}` 也可以直接贴 GIF 文件。滚轮缩放，右键菜单可旋转/翻转/调透明度/继续标注/OCR/上传。
+
+### GIF 动图
+
+- 剪贴板 GIF 和 GIF 文件都按原帧延时循环播放；`Ctrl+Space` 播放/暂停，`,` / `.` 逐帧浏览（暂停），右键菜单同样提供帧控制
+- **复制**：未修改的动图贴图 `Ctrl+C`（或右键复制）复制原始 `image/gif` 到剪贴板，粘贴到聊天/浏览器仍保持动画
+- **保存**：快捷保存 `Ctrl+S` / 另存为 `Ctrl+Shift+S` 在未修改时原样写出 `.gif` 文件；另存为选择非 `.gif` 扩展名则保存当前帧静态图
+- **上传**：贴图、托盘/CLI/MCP 上传 GIF 文件或剪贴板 GIF 时上传原始 GIF 字节（保留动画，不重编码成 PNG）；截图/选区上传仍是静态 PNG
+- 一旦对 GIF 贴图做了标注修补、缩放、旋转或翻转，复制/保存/上传会自动改为当前渲染帧的静态图；重新贴一张可恢复动画输出
 
 ### 二维码识别
 
@@ -119,7 +128,7 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 | CLI | `waypin upload [file] [--format url\|markdown\|html] [--no-copy]` |
 | MCP | `waypin_upload` |
 
-后端策略 `auto`：优先 PicGo GUI HTTP 服务（36677），失败回退 PicGo-Core CLI。上传成功后按配置复制链接（`auto` 跟随 PicGo 的 `pasteStyle`）。
+后端策略 `auto`：优先 PicGo GUI HTTP 服务（36677），失败回退 PicGo-Core CLI。上传成功后按配置复制链接（`auto` 跟随 PicGo 的 `pasteStyle`）。文件路径和剪贴板上传保留原始图片编码（GIF 动画、JPEG/WebP 原质量）；仅截图/选区/打码合成图编码为 PNG。
 
 配置（`~/.config/waypin/config.toml` 或 WaySetting「上传」Tab）：
 

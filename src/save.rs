@@ -14,11 +14,15 @@ use std::process::Command;
 
 /// Pick a destination path with kdialog (KDE), falling back to zenity.
 pub fn choose_save_path(default_path: &Path, title: &str) -> Option<PathBuf> {
+    choose_save_path_filtered(default_path, title, "图片 (*.png *.jpg *.jpeg *.webp *.bmp)")
+}
+
+fn choose_save_path_filtered(default_path: &Path, title: &str, filter: &str) -> Option<PathBuf> {
     let default_str = default_path.to_string_lossy().to_string();
     let output = Command::new("kdialog")
         .arg("--getsavefilename")
         .arg(&default_str)
-        .arg("图片 (*.png *.jpg *.jpeg *.webp *.bmp)")
+        .arg(filter)
         .arg("--title")
         .arg(title)
         .output();
@@ -116,4 +120,69 @@ pub fn spawn_save_as(frame: Frame, cfg: Config, title: &'static str) {
             }
         }
     });
+}
+
+/// Ask for a location and save an animated GIF verbatim. If the user picks a
+/// non-`.gif` extension, fall back to saving the current rendered frame in
+/// that format (animation cannot be preserved in PNG/JPEG/WebP here).
+pub fn spawn_save_as_gif(gif: Vec<u8>, fallback: Frame, cfg: Config, title: &'static str) {
+    let mut default_path = cfg.next_save_path(fallback.width, fallback.height);
+    default_path.set_extension("gif");
+    let dir = cfg.save_dir_path();
+    if !dir.is_dir() {
+        if let Some(parent) = dir.parent().filter(|p| p.is_dir()) {
+            if let Some(name) = default_path.file_name() {
+                default_path = parent.join(name);
+            }
+        } else if let Some(home) = dirs::home_dir() {
+            if let Some(name) = default_path.file_name() {
+                default_path = home.join(name);
+            }
+        }
+    }
+    std::thread::spawn(move || {
+        let Some(mut path) =
+            choose_save_path_filtered(&default_path, title, "GIF 动图 (*.gif);;图片 (*.png *.jpg *.jpeg *.webp *.bmp)")
+        else {
+            log::info!("save-as cancelled");
+            return;
+        };
+        let is_gif = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("gif"))
+            .unwrap_or(false);
+        let res = if is_gif {
+            std::fs::write(&path, &gif)
+                .map_err(anyhow::Error::from)
+                .context_log("写入 GIF 失败")
+        } else {
+            if path.extension().is_none() {
+                path.set_extension(config::format_ext(&cfg.format));
+            }
+            save_to_path(&fallback, &cfg, &path)
+        };
+        match res {
+            Ok(()) => {
+                log::info!("saved to {}", path.display());
+                if cfg.notifications {
+                    notify::notify("图片已保存", &path.to_string_lossy());
+                }
+            }
+            Err(e) => {
+                log::error!("save-as failed: {e:#}");
+                notify::notify("WayPin 保存失败", &format!("{e:#}"));
+            }
+        }
+    });
+}
+
+trait ContextLog<T> {
+    fn context_log(self, msg: &'static str) -> anyhow::Result<T>;
+}
+
+impl<T, E: std::fmt::Display> ContextLog<T> for std::result::Result<T, E> {
+    fn context_log(self, msg: &'static str) -> anyhow::Result<T> {
+        self.map_err(|e| anyhow::anyhow!("{msg}: {e}"))
+    }
 }

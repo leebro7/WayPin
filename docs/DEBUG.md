@@ -77,6 +77,24 @@ MCP：`waypin_qr {path|clipboard|region}` 返回 `count/text/codes[]` JSON。
 
 测试自动打开浏览器但不想真的弹窗：把 `qr_open_cmd` 指向记录参数的小脚本（如 `qr_open_cmd = "/tmp/opencode/mock_open.sh"`），CLI 用 `waypin qr x.png --open`，daemon 路径设 `qr_open_url = true` 后跑 `qr-clipboard`，查看脚本日志里的 URL。注意 `qr_open_cmd` 按空白拆词调 `Command`，不经过 shell。
 
+## GIF 动图测试
+
+生成多帧 GIF（示例用 PIL）：
+
+```python
+from PIL import Image
+frames=[Image.new("RGB",(80,60),c) for c in [(220,60,60),(60,180,90),(60,90,220)]]
+frames[0].save("/tmp/anim.gif", save_all=True, append_images=frames[1:],
+               duration=[100,200,300], loop=0, disposal=2)
+```
+
+- `waypin pin /tmp/anim.gif` → `waypin debug pins` 日志应出现 `gif_frames=3 gif_index=... gif_playing=true gif_source_len=...`，隔 0.3s 再查 `gif_index` 会变化（播放中）
+- `waypin debug pin-key 0 ctrl+space` 暂停、`comma`/`period` 切帧
+- 复制：`waypin debug pin-copy 0` → `wl-paste --type image/gif | sha256sum` 与源文件一致
+- 快捷保存：`waypin debug pin-save 0` → `~/Pictures/WayPin/WayPin_*.gif`（测试后清理）
+- 上传：mock PicGo 日志 `/upload` 的 `list` 应为 `.gif` 路径（CLI `waypin upload x.gif`、MCP `waypin_upload {clipboard:true|path}`）
+- 修改过的 GIF 贴图（标注/缩放/旋转/翻转）复制、保存、上传走当前渲染帧静态图
+
 ## 打码扫描调试
 
 ```sh

@@ -946,29 +946,44 @@ fn tool_upload(args: &Value) -> Result<Vec<Value>> {
         bail!("path、clipboard、region 只能指定一个");
     }
 
-    let (frame, source) = if let Some(p) = path {
-        let abs = std::fs::canonicalize(p).with_context(|| format!("找不到图片文件: {p}"))?;
-        let frame =
-            Frame::from_file(&abs).with_context(|| format!("读取图片失败: {}", abs.display()))?;
-        (frame, format!("file:{}", abs.display()))
-    } else if let Some(r) = region {
-        let full = crate::capture::capture_workspace().context("截取屏幕失败")?;
-        let xf = CoordinateTransform::from_frame(&full);
-        let resolved = xf.resolve_region(&r, space)?;
-        (crop_region(&full, &resolved)?, "region".to_string())
-    } else {
-        let frame = clipboard::paste_image_frame()
-            .context("剪贴板里没有可上传的图片（或传入 path / region）")?;
-        (frame, "clipboard".to_string())
-    };
-
     let cfg = Config::load();
     let mut settings = crate::picgo::PicgoSettings::from_config(&cfg);
     if format != "auto" {
         settings.copy_format = format.clone();
     }
-    let res =
-        crate::picgo::upload_frame_with_settings(&settings, &frame).context("上传到图床失败")?;
+    // Upload original file / clipboard bytes verbatim so GIF animations and
+    // original encodings are preserved; region captures are encoded as PNG.
+    let (res, frame_w, frame_h, source) = if let Some(p) = path {
+        let abs = std::fs::canonicalize(p).with_context(|| format!("找不到图片文件: {p}"))?;
+        let frame =
+            Frame::from_file(&abs).with_context(|| format!("读取图片失败: {}", abs.display()))?;
+        let (w, h) = (frame.width, frame.height);
+        let res = crate::picgo::upload_file_with_settings(&settings, &abs)
+            .context("上传到图床失败")?;
+        (res, w, h, format!("file:{}", abs.display()))
+    } else if let Some(r) = region {
+        let full = crate::capture::capture_workspace().context("截取屏幕失败")?;
+        let xf = CoordinateTransform::from_frame(&full);
+        let resolved = xf.resolve_region(&r, space)?;
+        let frame = crop_region(&full, &resolved)?;
+        let (w, h) = (frame.width, frame.height);
+        let res = crate::picgo::upload_frame_with_settings(&settings, &frame)
+            .context("上传到图床失败")?;
+        (res, w, h, "region".to_string())
+    } else {
+        let (bytes, mime) = clipboard::paste_image_raw()
+            .context("剪贴板里没有可上传的图片（或传入 path / region）")?;
+        if bytes.is_empty() {
+            bail!("剪贴板图片为空");
+        }
+        let frame = Frame::from_encoded(&bytes)
+            .with_context(|| format!("读取剪贴板图片失败（{mime}）"))?;
+        let (w, h) = (frame.width, frame.height);
+        let ext = clipboard::ext_for_mime(&mime);
+        let res = crate::picgo::upload_bytes_with_settings(&settings, &bytes, ext)
+            .context("上传到图床失败")?;
+        (res, w, h, "clipboard".to_string())
+    };
     let copy_format = crate::picgo::resolve_copy_format(&settings);
     let copy_text = crate::picgo::copy_text_for_settings(&settings, &res);
     let mut copied = false;
@@ -991,8 +1006,8 @@ fn tool_upload(args: &Value) -> Result<Vec<Value>> {
         "html": res.html,
         "backend": res.backend,
         "elapsed_ms": res.elapsed_ms,
-        "width": frame.width,
-        "height": frame.height,
+        "width": frame_w,
+        "height": frame_h,
         "source": source,
         "copy_format": copy_format.label(),
         "copied": copied,

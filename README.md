@@ -12,6 +12,7 @@ Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对
 
 - **截图标注**：框选、矩形/椭圆/箭头/画笔/荧光笔、纯色填充、马赛克、模糊、步数标号、文字（支持 fcitx5 IME 候选窗）、UI 元素智能吸附、Shift 约束
 - **贴图（Pin）**：剪贴板/文件贴屏、缩放旋转翻转、贴图后继续标注、文字编辑、透明度调节、贴图尺寸协议竞态修复（`wl_display.sync` 栅栏）
+- **GIF 动图**：剪贴板或文件 GIF 贴图逐帧播放（`,` / `.` 切帧、`Ctrl+Space` 播放/暂停），复制/保存/上传保留原始 GIF 动画
 - **取色器**：放大镜取色，复制 `#RRGGBB[AA]` + `rgba()`；`Shift+左键` 仅复制 HEX、`Shift+右键` 仅复制 RGB
 - **隐私自动打码**：本地 Tesseract 词级 OCR + 正则规则识别手机号/身份证/银行卡/邮箱/IP/API 密钥/JWT/网址/验证码/微信号/QQ/订单号/密码/姓名/地址等，一键生成不透明纯色遮挡矩形（全程本机，无外传）
 - **OCR 文字识别**：本地 tesseract（自动下载中文语言包），可配置远程 OCR API
@@ -50,7 +51,7 @@ KDE 下 KWin ScreenShot2 授权需要安装 desktop 文件：
 ## CLI
 
 ```sh
-waypin upload [file] [--format url|markdown|html] [--no-copy]  # 上传图床
+waypin upload [file] [--format url|markdown|html] [--no-copy]  # 上传图床（文件/剪贴板 GIF 保留动画）
 waypin redact-scan [file]                                       # 隐私打码扫描（输出 JSON 遮挡框）
 waypin ocr [file]                                               # 文字识别
 waypin qr [file] [--json] [--open]                              # 识别二维码，--open 用浏览器打开链接

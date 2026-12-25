@@ -9,14 +9,32 @@ use std::time::Duration;
 use wl_clipboard_rs::copy::{MimeType as CopyMime, Options, Source};
 use wl_clipboard_rs::paste::{self, ClipboardType, MimeType as PasteMime, Seat};
 
-/// Put PNG bytes on the regular clipboard as `image/png`.
-pub fn copy_png(png: &[u8]) -> Result<()> {
+/// Put image bytes on the regular clipboard under the given MIME type
+/// (e.g. `image/png`, `image/gif`).
+pub fn copy_image(bytes: &[u8], mime: &str) -> Result<()> {
     Options::new()
         .copy(
-            Source::Bytes(png.to_vec().into_boxed_slice()),
-            CopyMime::Specific("image/png".into()),
+            Source::Bytes(bytes.to_vec().into_boxed_slice()),
+            CopyMime::Specific(mime.to_string().into()),
         )
-        .context("copying image to clipboard")
+        .with_context(|| format!("copying {mime} to clipboard"))
+}
+
+/// Put PNG bytes on the regular clipboard as `image/png`.
+pub fn copy_png(png: &[u8]) -> Result<()> {
+    copy_image(png, "image/png")
+}
+
+/// File extension for a clipboard image MIME type (defaults to png).
+pub fn ext_for_mime(mime: &str) -> &'static str {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/gif" => "gif",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        _ => "png",
+    }
 }
 
 /// Put text on the clipboard (offers the usual UTF-8 text MIME types).

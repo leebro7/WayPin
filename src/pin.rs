@@ -78,6 +78,10 @@ pub struct Pin {
     pub text: Option<TextSession>,
     /// Group id shared by pins that move together (`Ctrl+G`).
     pub group: Option<u32>,
+    /// Original encoded bytes when this pin came from a GIF file / clipboard
+    /// GIF; used to copy / save / upload the animation verbatim while the pin
+    /// is unmodified (no annotations, zoom, rotation or flips).
+    pub gif_source: Option<Vec<u8>>,
     /// Frames + per-frame delay (ms) for animated GIF pins; `frame` always
     /// holds the currently displayed frame, also when not animated.
     pub gif_frames: Vec<Frame>,
@@ -338,18 +342,13 @@ impl App {
             match clipboard::paste_image_raw() {
                 Ok((bytes, mime)) => {
                     // Animated GIF pins keep every frame for playback/frame step.
-                    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+                    if crate::frame::is_gif(&bytes) {
                         match Frame::gif_frames(&bytes) {
-                            Ok(frames) if frames.len() > 1 => {
-                                self.pin_gif(frames, None);
+                            Ok(frames) if !frames.is_empty() => {
+                                self.pin_gif(frames, Some(bytes), None);
                                 return;
                             }
-                            Ok(frames) => {
-                                if let Some((frame, _)) = frames.into_iter().next() {
-                                    self.pin_frame(frame, None);
-                                    return;
-                                }
-                            }
+                            Ok(_) => {}
                             Err(e) => log::warn!("clipboard GIF decode failed ({mime}): {e:#}"),
                         }
                     }
@@ -403,8 +402,39 @@ impl App {
         }
     }
 
+    /// Pin an image file; GIFs keep every frame (animation) and the original
+    /// encoded bytes for verbatim copy / save / upload.
+    pub fn pin_from_file(&mut self, path: &std::path::Path, at: Option<(f64, f64)>) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                log::warn!("pin-file read failed ({}): {e:#}", path.display());
+                return;
+            }
+        };
+        if crate::frame::is_gif(&bytes) {
+            match Frame::gif_frames(&bytes) {
+                Ok(frames) if !frames.is_empty() => {
+                    self.pin_gif(frames, Some(bytes), at);
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("GIF decode failed ({}): {e:#}", path.display()),
+            }
+        }
+        match Frame::from_encoded(&bytes) {
+            Ok(f) => self.pin_frame(f, at),
+            Err(e) => log::warn!("pin-file decode failed ({}): {e:#}", path.display()),
+        }
+    }
+
     /// Pin an animated GIF: `frames` holds every `(frame, delay_ms)` pair.
-    fn pin_gif(&mut self, frames: Vec<(Frame, u32)>, at: Option<(f64, f64)>) {
+    fn pin_gif(
+        &mut self,
+        frames: Vec<(Frame, u32)>,
+        source: Option<Vec<u8>>,
+        at: Option<(f64, f64)>,
+    ) {
         let mut it = frames.into_iter();
         let Some((first, first_delay)) = it.next() else {
             return;
@@ -415,14 +445,14 @@ impl App {
         let delays: Vec<u32> = std::iter::once(first_delay)
             .chain(it.map(|(_, d)| d))
             .collect();
-        self.pin_frame_with(first, all_frames, delays, at);
+        self.pin_frame_with(first, all_frames, delays, source, at);
     }
 
     /// Pin a rendered frame. `at` is the desired center in workspace logical
     /// coordinates; `None` places it near the pointer or at the output center.
     pub fn pin_frame(&mut self, frame: Frame, at: Option<(f64, f64)>) {
         let all = vec![frame.clone()];
-        self.pin_frame_with(frame, all, vec![100], at);
+        self.pin_frame_with(frame, all, vec![100], None, at);
     }
 
     fn pin_frame_with(
@@ -430,6 +460,7 @@ impl App {
         frame: Frame,
         gif_frames: Vec<Frame>,
         gif_delays: Vec<u32>,
+        gif_source: Option<Vec<u8>>,
         at: Option<(f64, f64)>,
     ) {
         let surface = match frame.to_cairo() {
@@ -566,6 +597,7 @@ impl App {
             text: None,
             group: None,
             gif_playing: gif_frames.len() > 1,
+            gif_source,
             gif_frames,
             gif_delays,
             gif_index: 0,
@@ -1744,10 +1776,17 @@ impl App {
         if pin.text.is_some() {
             self.finish_pin_text_edit(i, true);
         }
-        let frame = self.pins.get(i).map(render_pin_frame);
+        let copy = self.pins.get(i).map(|p| {
+            (
+                render_pin_frame(p),
+                p.gif_frames.clone(),
+                p.gif_delays.clone(),
+                p.gif_source.clone(),
+            )
+        });
         self.pin_exit_edit(i);
-        if let Some(frame) = frame {
-            self.pin_frame(frame, Some(center));
+        if let Some((frame, frames, delays, source)) = copy {
+            self.pin_frame_with(frame, frames, delays, source, Some(center));
         }
     }
 
@@ -2203,6 +2242,10 @@ impl App {
             self.finish_pin_text_edit(i, true);
         }
         let Some(pin) = self.pins.get(i) else { return };
+        if let Some(gif) = pristine_gif(pin) {
+            self.start_upload_bytes(gif.to_vec(), "gif", "贴图");
+            return;
+        }
         let frame = render_pin_frame(pin);
         self.start_upload_frame(frame, "贴图");
     }
@@ -2212,6 +2255,33 @@ impl App {
             self.finish_pin_text_edit(i, true);
         }
         let Some(pin) = self.pins.get(i) else { return };
+        if let Some(gif) = pristine_gif(pin) {
+            match clipboard::copy_image(gif, "image/gif") {
+                Ok(()) => {
+                    log::info!(
+                        "pin copy: GIF {} bytes ({} frames)",
+                        gif.len(),
+                        pin.gif_frames.len()
+                    );
+                    if self.config.notifications {
+                        notify::notify(
+                            "已复制贴图（GIF 动图）",
+                            &format!(
+                                "{} × {} · {} 帧",
+                                pin.frame.width,
+                                pin.frame.height,
+                                pin.gif_frames.len()
+                            ),
+                        );
+                    }
+                }
+                Err(e) => {
+                    log::error!("pin GIF copy failed: {e:#}");
+                    notify::notify("WayPin 复制失败", &format!("{e:#}"));
+                }
+            }
+            return;
+        }
         let frame = render_pin_frame(pin);
         match frame
             .to_png()
@@ -2241,7 +2311,23 @@ impl App {
         let Some(pin) = self.pins.get(i) else { return };
         let frame = render_pin_frame(pin);
         let cfg = self.config.clone();
-        let path = cfg.next_save_path(frame.width, frame.height);
+        let mut path = cfg.next_save_path(frame.width, frame.height);
+        if let Some(gif) = pristine_gif(pin) {
+            path.set_extension("gif");
+            match std::fs::write(&path, gif) {
+                Ok(()) => {
+                    log::info!("pin GIF quick-saved to {}", path.display());
+                    if cfg.notifications {
+                        notify::notify("贴图已快捷保存（GIF 动图）", &path.to_string_lossy());
+                    }
+                }
+                Err(e) => {
+                    log::error!("pin GIF save failed: {e:#}");
+                    notify::notify("WayPin 保存失败", &format!("{e:#}"));
+                }
+            }
+            return;
+        }
         match frame.save(&path, &cfg.format, cfg.quality) {
             Ok(()) => {
                 log::info!("pin quick-saved to {}", path.display());
@@ -2266,6 +2352,10 @@ impl App {
         let Some(pin) = self.pins.get(i) else { return };
         let frame = render_pin_frame(pin);
         let cfg = self.config.clone();
+        if let Some(gif) = pristine_gif(pin) {
+            save::spawn_save_as_gif(gif.to_vec(), frame, cfg, "WayPin 保存贴图");
+            return;
+        }
         save::spawn_save_as(frame, cfg, "WayPin 保存贴图");
     }
 
@@ -2662,6 +2752,25 @@ fn draw_pin_menu(ctx: &CairoContext, m: &PinMenu, pin: Option<&Pin>) {
     let _ = (m.x, m.y, m.ox, m.oy);
 }
 
+/// Original GIF bytes when the pin is an unmodified animated GIF: no
+/// annotations, no zoom, no rotation, no flips. In that case copy / save /
+/// upload can use the source bytes verbatim so the animation survives.
+fn pristine_gif(pin: &Pin) -> Option<&[u8]> {
+    let bytes = pin.gif_source.as_deref()?;
+    if pin.gif_frames.len() <= 1 {
+        return None;
+    }
+    if pin.zoom != 1.0
+        || pin.rotation != 0
+        || pin.flip_h
+        || pin.flip_v
+        || !pin.doc.shapes.is_empty()
+    {
+        return None;
+    }
+    Some(bytes)
+}
+
 /// Render the pin's visible content (zoom + rotation + flip, no border/shadow).
 fn render_pin_frame(pin: &Pin) -> Frame {
     let (cw, ch) = pin.content_dims();
@@ -2810,6 +2919,13 @@ impl App {
                         p.fill,
                         p.color_idx
                     );
+                    log::info!(
+                        "pin {k}: gif_frames={} gif_index={} gif_playing={} gif_source_len={}",
+                        p.gif_frames.len(),
+                        p.gif_index,
+                        p.gif_playing,
+                        p.gif_source.as_ref().map(|b| b.len()).unwrap_or(0)
+                    );
                     for (n, sh) in p.doc.shapes.iter().enumerate() {
                         let (bx0, by0, bx1, by1) = sh.bbox();
                         log::info!(
@@ -2915,6 +3031,9 @@ impl App {
             "8" => Keysym::_8,
             "r" => Keysym::r,
             "o" => Keysym::o,
+            "q" => Keysym::q,
+            "comma" => Keysym::comma,
+            "period" => Keysym::period,
             "a" => Keysym::a,
             "l" => Keysym::l,
             "p" => Keysym::p,

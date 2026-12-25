@@ -317,7 +317,33 @@ pub fn upload_frame_with_settings(settings: &PicgoSettings, frame: &Frame) -> Re
     upload_file_with_settings(settings, &tmp.path)
 }
 
-fn upload_file_with_settings(settings: &PicgoSettings, path: &Path) -> Result<UploadResult> {
+/// Upload raw encoded image bytes (preserves GIF animation, JPEG quality, …)
+/// by writing them to a private temp file with the right extension.
+pub fn upload_bytes_with_settings(
+    settings: &PicgoSettings,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<UploadResult> {
+    if bytes.is_empty() {
+        bail!("图片为空");
+    }
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    let ext = if ext.is_empty() || ext.len() > 8 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        "png".to_string()
+    } else {
+        ext
+    };
+    let tmp = write_temp_file("upload", &ext, bytes, 0o600)?;
+    upload_file_with_settings(settings, &tmp.path)
+}
+
+pub fn upload_bytes(cfg: &Config, bytes: &[u8], ext: &str) -> Result<UploadResult> {
+    let settings = PicgoSettings::from_config(cfg);
+    upload_bytes_with_settings(&settings, bytes, ext)
+}
+
+/// Upload an existing file verbatim (no re-encoding) with explicit settings.
+pub fn upload_file_with_settings(settings: &PicgoSettings, path: &Path) -> Result<UploadResult> {
     let abs =
         fs::canonicalize(path).with_context(|| format!("找不到待上传文件: {}", path.display()))?;
     if !abs.is_file() {

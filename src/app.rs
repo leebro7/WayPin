@@ -414,14 +414,10 @@ impl App {
                     match (it.next(), it.next(), it.next()) {
                         (Some(xs), Some(ys), Some(path)) => {
                             match (xs.parse::<f64>(), ys.parse::<f64>()) {
-                                (Ok(x), Ok(y)) => {
-                                    match crate::frame::Frame::from_file(std::path::Path::new(
-                                        path.trim(),
-                                    )) {
-                                        Ok(f) => self.pin_frame(f, Some((x, y))),
-                                        Err(e) => log::warn!("pin-file-at failed: {e:#}"),
-                                    }
-                                }
+                                (Ok(x), Ok(y)) => self.pin_from_file(
+                                    std::path::Path::new(path.trim()),
+                                    Some((x, y)),
+                                ),
                                 _ => log::warn!("pin-file-at bad coordinates: {xs} {ys}"),
                             }
                         }
@@ -429,10 +425,7 @@ impl App {
                     }
                 } else if let Some(rest) = other.strip_prefix("pin-file ") {
                     let path = rest.trim();
-                    match crate::frame::Frame::from_file(std::path::Path::new(path)) {
-                        Ok(f) => self.pin_frame(f, None),
-                        Err(e) => log::warn!("pin-file failed: {e:#}"),
-                    }
+                    self.pin_from_file(std::path::Path::new(path), None);
                 } else if let Some(rest) = other.strip_prefix("debug ") {
                     let parts: Vec<&str> = rest.split_whitespace().collect();
                     if parts.first().map(|p| p.starts_with("ov-")).unwrap_or(false) {
@@ -709,14 +702,45 @@ impl App {
     // -- PicGo upload -------------------------------------------------------
 
     /// Upload the clipboard image to the configured PicGo backend (tray / IPC
-    /// `upload-clipboard`).
+    /// `upload-clipboard`). Raw bytes are uploaded verbatim so animated GIFs
+    /// (and original PNG/JPEG/WebP encodings) keep their format and animation.
     pub fn upload_clipboard(&mut self) {
-        match clipboard::paste_image_frame() {
-            Ok(frame) => self.start_upload_frame(frame, "剪贴板图片"),
+        match clipboard::paste_image_raw() {
+            Ok((bytes, mime)) => {
+                let ext = clipboard::ext_for_mime(&mime);
+                self.start_upload_bytes(bytes, ext, "剪贴板图片");
+            }
             Err(e) => {
                 log::warn!("upload clipboard: {e:#}");
                 notify::notify("WayPin 上传", "剪贴板里没有可上传的图片");
             }
+        }
+    }
+
+    /// Upload raw encoded image bytes on the upload worker (preserves GIF
+    /// animation and original encoding instead of re-encoding to PNG).
+    pub fn start_upload_bytes(&mut self, bytes: Vec<u8>, ext: &'static str, source: &str) {
+        if self.upload_busy {
+            notify::notify("WayPin 上传", "正在上传图片，请稍候…");
+            return;
+        }
+        self.upload_busy = true;
+        let tx = self.upload_tx.clone();
+        let src = source.to_string();
+        let cfg = self.config.clone();
+        let spawned = std::thread::Builder::new()
+            .name("waypin-picgo".into())
+            .spawn(move || {
+                let res = crate::picgo::upload_bytes(&cfg, &bytes, ext)
+                    .map_err(|e| format!("{e:#}"));
+                if tx.send((src, res)).is_err() {
+                    log::debug!("upload result dropped: event loop closed");
+                }
+            });
+        if let Err(e) = spawned {
+            self.upload_busy = false;
+            log::warn!("upload thread spawn failed: {e}");
+            notify::notify("WayPin 上传失败", &format!("无法启动上传线程：{e}"));
         }
     }
 

@@ -24,6 +24,11 @@ impl std::fmt::Debug for Frame {
     }
 }
 
+/// Whether `bytes` starts with a GIF87a / GIF89a signature.
+pub fn is_gif(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
 impl Frame {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
         if rgba.len() != width as usize * height as usize * 4 {
@@ -63,7 +68,7 @@ impl Frame {
     /// still-image decoders) or for a malformed GIF.
     pub fn gif_frames(bytes: &[u8]) -> Result<Vec<(Frame, u32)>> {
         use image::AnimationDecoder;
-        if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        if !is_gif(bytes) {
             return Err(anyhow!("not a GIF stream"));
         }
         let decoder =

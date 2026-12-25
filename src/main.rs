@@ -291,15 +291,6 @@ fn run_qr_cli(file: Option<String>, json: bool, open: bool) -> Result<()> {
 /// copy the selected format to the clipboard.
 fn run_upload_cli(file: Option<String>, format: &str, no_copy: bool) -> Result<()> {
     init_logging();
-    let frame = match file {
-        Some(f) => {
-            let abs = std::fs::canonicalize(&f).with_context(|| format!("找不到图片文件: {f}"))?;
-            frame::Frame::from_file(&abs)
-                .with_context(|| format!("读取图片失败: {}", abs.display()))?
-        }
-        None => clipboard::paste_image_frame()
-            .context("剪贴板里没有可上传的图片（或传入图片文件路径）")?,
-    };
     let cfg = Config::load();
     let mut settings = picgo::PicgoSettings::from_config(&cfg);
     let fmt = format.trim().to_ascii_lowercase();
@@ -308,7 +299,23 @@ fn run_upload_cli(file: Option<String>, format: &str, no_copy: bool) -> Result<(
         "url" | "markdown" | "html" => settings.copy_format = fmt,
         other => bail!("--format 只能是 auto、url、markdown 或 html，收到 {other}"),
     }
-    let res = picgo::upload_frame_with_settings(&settings, &frame).context("上传失败")?;
+    // Upload the original file / clipboard bytes verbatim so GIF animations
+    // (and original PNG/JPEG/WebP encodings) are preserved.
+    let res = if let Some(f) = file {
+        let abs = std::fs::canonicalize(&f).with_context(|| format!("找不到图片文件: {f}"))?;
+        // Validate that it is a decodable image before uploading.
+        frame::Frame::from_file(&abs)
+            .with_context(|| format!("读取图片失败: {}", abs.display()))?;
+        picgo::upload_file_with_settings(&settings, &abs).context("上传失败")?
+    } else {
+        let (bytes, mime) = clipboard::paste_image_raw()
+            .context("剪贴板里没有可上传的图片（或传入图片文件路径）")?;
+        if bytes.is_empty() {
+            bail!("剪贴板图片为空");
+        }
+        let ext = clipboard::ext_for_mime(&mime);
+        picgo::upload_bytes_with_settings(&settings, &bytes, ext).context("上传失败")?
+    };
     println!("URL: {}", res.urls.join("\n"));
     println!("Markdown: {}", res.markdown);
     println!("HTML: {}", res.html);
