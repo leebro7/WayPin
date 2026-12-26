@@ -36,7 +36,7 @@ AppImage 自带全部动态库（cairo/pango/xkbcommon/pipewire 等），无需�
 ## 方式二：源码构建
 
 ```sh
-# 构建依赖（Ubuntu 22.04+ / Debian）
+# 构建依赖（Ubuntu 24.04+ / Debian 13+；需要 PipeWire ≥ 1.0 的开发头文件）
 sudo apt install git cargo libcairo2-dev libpango1.0-dev \
                  pkg-config libxkbcommon-dev \
                  libpipewire-0.3-dev libspa-0.2-dev

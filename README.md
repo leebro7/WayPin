@@ -37,7 +37,7 @@ Wayland 原生截图、标注、贴图、取色、屏幕录制工具，对标 Sn
 
 ## 构建
 
-依赖：Rust 1.85+（edition 2024）、cairo/pango 开发库、PipeWire 开发库（`libpipewire-0.3-dev`，仅构建时）、`ffmpeg`（屏幕录制运行时依赖）、tesseract-ocr（OCR/打码可选）、curl（PicGo HTTP 上传）。
+依赖：Rust 1.85+（edition 2024）、cairo/pango 开发库、PipeWire ≥ 1.0 开发库（`libpipewire-0.3-dev`，仅构建时；Ubuntu 24.04+ / Debian 13+）、`ffmpeg`（屏幕录制运行时依赖）、tesseract-ocr（OCR/打码可选）、curl（PicGo HTTP 上传）。
 
 ```sh
 cargo build --release

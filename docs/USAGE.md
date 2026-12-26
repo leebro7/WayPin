@@ -13,7 +13,7 @@ Wayland 原生截图、标注、贴图、取色、屏幕录制工具，对标 Sn
 - KDE Plasma 6（Wayland 会话）；其他实现 wlr-layer-shell / wlr-screencopy 的合成器亦可
 - 构建依赖：Rust 1.85+、`libcairo2-dev`、`libpango1.0-dev`
 - 可选：`tesseract-ocr`（OCR / 自动打码）、`curl`（PicGo HTTP 上传）、`ffmpeg`（屏幕录制必需；未安装时仅录屏不可用）
-- 构建时还需要 `libpipewire-0.3-dev`（含 `libspa-0.2-dev`）；`ffmpeg` 在运行时以子进程调用
+- 构建时还需要 `libpipewire-0.3-dev`（含 `libspa-0.2-dev`，PipeWire ≥ 1.0，Ubuntu 24.04+ / Debian 13+ 的 `pipewire` crate 绑定要求）；`ffmpeg` 在运行时以子进程调用
 
 ### 构建
 
