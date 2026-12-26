@@ -20,6 +20,15 @@ jobs:
           sudo apt-get install -y libcairo2-dev libpango1.0-dev pkg-config libxkbcommon-dev \
             libpipewire-0.3-dev libspa-0.2-dev clang libclang-dev
 
+      - name: Resolve version
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${VERSION}"
+          else
+            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
@@ -48,12 +57,11 @@ jobs:
             AppDir/usr/share/applications/waypin.desktop
           python3 packaging/make_icon.py \
             AppDir/usr/share/icons/hicolor/256x256/apps/waypin.png
-          sed "s/@VERSION@/${GITHUB_REF_NAME#v}/" packaging/io.github.leebro7.WayPin.metainfo.xml \
+          sed "s/@VERSION@/${VERSION}/" packaging/io.github.leebro7.WayPin.metainfo.xml \
             > AppDir/usr/share/metainfo/io.github.leebro7.WayPin.metainfo.xml
 
       - name: Build AppImage (linuxdeploy bundles shared libs)
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
           # Unpack to avoid the FUSE requirement on runners.
@@ -75,7 +83,6 @@ jobs:
 
       - name: Build deb package
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           PKG="pkg/waypin_${VERSION}_amd64"
           mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" \
                    "$PKG/usr/share/applications" \
