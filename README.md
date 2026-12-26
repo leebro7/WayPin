@@ -1,6 +1,6 @@
 # WayPin
 
-Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 深度调优。纯 Rust 实现（smithay-client-toolkit + cairo/pango），无 X11 依赖。
+Wayland 原生截图、标注、贴图、取色、屏幕录制工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 深度调优。纯 Rust 实现（smithay-client-toolkit + cairo/pango），无 X11 依赖。
 
 > 📖 **文档**
 >
@@ -14,6 +14,7 @@ Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对
 - **贴图（Pin）**：剪贴板/文件贴屏、缩放旋转翻转、贴图后继续标注、文字编辑、透明度调节、贴图尺寸协议竞态修复（`wl_display.sync` 栅栏）
 - **GIF 动图**：剪贴板或文件 GIF 贴图逐帧播放（`,` / `.` 切帧、`Ctrl+Space` 播放/暂停），复制/保存/上传保留原始 GIF 动画
 - **取色器**：放大镜取色，复制 `#RRGGBB[AA]` + `rgba()`；`Shift+左键` 仅复制 HEX、`Shift+右键` 仅复制 RGB
+- **屏幕录制**：独立全局快捷键（默认 `Ctrl+Shift+1`，开始/停止）、托盘「录制屏幕 / 停止录制」或 `waypin record` 启动，XDG Portal ScreenCast + PipeWire 采集，外部 `ffmpeg` 编码输出 **MP4（H.264）/ WebM（VP9）/ GIF**；支持整屏、`--region` 裁切、帧率、限时、无光标、`--stop`。不打开截图 overlay；首次在 KDE 共享弹窗选择屏幕后自动恢复选择
 - **隐私自动打码**：本地 Tesseract 词级 OCR + 正则规则识别手机号/身份证/银行卡/邮箱/IP/API 密钥/JWT/网址/验证码/微信号/QQ/订单号/密码/姓名/地址等，一键生成不透明纯色遮挡矩形（全程本机，无外传）
 - **OCR 文字识别**：本地 tesseract（自动下载中文语言包），可配置远程 OCR API
 - **二维码识别**：纯 Rust 解码（`rqrr`，本地离线），截图选区 `Ctrl+Q`、贴图 `Ctrl+Q`、托盘或 `waypin qr`，识别后自动复制内容；可选自动用浏览器打开 http/https 链接（WaySetting 开关，命令默认 `xdg-open`，可自定义）
@@ -30,12 +31,13 @@ Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对
 | `Ctrl+Alt+8` | 取色 |
 | `Ctrl+Alt+9` | 贴图（剪贴板） |
 | `Ctrl+Alt+0` | 历史记录 |
+| `Ctrl+Shift+1` | 录制屏幕（开始/停止） |
 
 截图 overlay 内：`Ctrl+U` 上传图床、`Ctrl+D` 自动打码、`Ctrl+S` 另存、`Enter` 复制、`Ctrl+P` 贴图。完整列表见 WaySetting（托盘 → 设置）。
 
 ## 构建
 
-依赖：Rust 1.85+（edition 2024）、cairo/pango 开发库、tesseract-ocr（OCR/打码可选）、curl（PicGo HTTP 上传）。
+依赖：Rust 1.85+（edition 2024）、cairo/pango 开发库、PipeWire 开发库（`libpipewire-0.3-dev`，仅构建时）、`ffmpeg`（屏幕录制运行时依赖）、tesseract-ocr（OCR/打码可选）、curl（PicGo HTTP 上传）。
 
 ```sh
 cargo build --release
@@ -55,6 +57,9 @@ waypin upload [file] [--format url|markdown|html] [--no-copy]  # 上传图床（
 waypin redact-scan [file]                                       # 隐私打码扫描（输出 JSON 遮挡框）
 waypin ocr [file]                                               # 文字识别
 waypin qr [file] [--json] [--open]                              # 识别二维码，--open 用浏览器打开链接
+waypin record [--output f] [--format mp4|webm|gif] [--fps 30]   # 屏幕录制（整屏；Ctrl+C 或 --stop 停止）
+              [--duration 秒] [--region X,Y,W,H] [--no-cursor]
+waypin record --stop                                            # 停止守护进程或独立 CLI 的录制
 waypin config                                                   # 打印配置（密钥打码）
 waypin mcp                                                      # MCP stdio 服务
 waypin doctor                                                   # 环境诊断
@@ -71,6 +76,17 @@ picgo_config = "~/.config/picgo/data.json"
 upload_copy_format = "auto"   # auto | url | markdown | html
 upload_timeout_secs = 60
 ```
+
+录屏相关（也可在 WaySetting「快捷键」Tab 修改录制快捷键）：
+
+```toml
+hotkey_record = "CTRL+SHIFT+1"   # 录制开始/停止
+record_dir = "~/Videos/WayPin"   # 默认输出目录
+record_format = "mp4"            # mp4 | webm | gif
+record_fps = 30                  # 1–120
+```
+
+首次录制时 KDE 会弹出屏幕共享授权窗（选择显示器或「共享完整工作区」）；选择结果由 portal 的恢复令牌记住，保存在 `~/.local/share/waypin/screencast/<app-id>.token`，之后的录制会自动恢复、不再弹窗。删除对应令牌文件即可重新选择。
 
 环境变量覆盖：`WAYPIN_PICGO_BACKEND/_SERVER_URL/_CONFIG/_SECRET/_CLI/_COPY_FORMAT`、`WAYPIN_OCR_API_URL` 等。
 

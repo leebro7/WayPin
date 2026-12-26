@@ -86,11 +86,12 @@ pub enum SettingId {
     HotkeyPickColor,
     HotkeyPinClipboard,
     HotkeyHistory,
+    HotkeyRecord,
     QrOpenUrl,
     QrOpenCmd,
 }
 
-const ALL_SETTINGS: [SettingId; 31] = [
+const ALL_SETTINGS: [SettingId; 32] = [
     SettingId::SaveDir,
     SettingId::FilenameTemplate,
     SettingId::Format,
@@ -120,6 +121,7 @@ const ALL_SETTINGS: [SettingId; 31] = [
     SettingId::HotkeyPickColor,
     SettingId::HotkeyPinClipboard,
     SettingId::HotkeyHistory,
+    SettingId::HotkeyRecord,
     SettingId::QrOpenUrl,
     SettingId::QrOpenCmd,
 ];
@@ -160,11 +162,12 @@ pub const UPLOAD_ROWS: [SettingId; 6] = [
     SettingId::UploadTimeoutSecs,
 ];
 
-pub const HOTKEY_ROWS: [SettingId; 4] = [
+pub const HOTKEY_ROWS: [SettingId; 5] = [
     SettingId::HotkeyCapture,
     SettingId::HotkeyPickColor,
     SettingId::HotkeyPinClipboard,
     SettingId::HotkeyHistory,
+    SettingId::HotkeyRecord,
 ];
 
 pub fn rows_for(tab: Tab) -> &'static [SettingId] {
@@ -241,7 +244,8 @@ fn kind(id: SettingId) -> Kind {
         SettingId::HotkeyCapture
         | SettingId::HotkeyPickColor
         | SettingId::HotkeyPinClipboard
-        | SettingId::HotkeyHistory => Kind::Hotkey,
+        | SettingId::HotkeyHistory
+        | SettingId::HotkeyRecord => Kind::Hotkey,
     }
 }
 
@@ -276,6 +280,7 @@ fn row_label(id: SettingId) -> &'static str {
         SettingId::HotkeyPickColor => "取色",
         SettingId::HotkeyPinClipboard => "贴图（剪贴板）",
         SettingId::HotkeyHistory => "历史记录",
+        SettingId::HotkeyRecord => "录制屏幕（开始/停止）",
         SettingId::QrOpenUrl => "识别二维码后打开链接（浏览器）",
         SettingId::QrOpenCmd => "打开链接命令（默认 xdg-open）",
     }
@@ -480,6 +485,7 @@ fn hotkey_value(cfg: &Config, id: SettingId) -> &str {
         SettingId::HotkeyPickColor => &cfg.hotkey_pick_color,
         SettingId::HotkeyPinClipboard => &cfg.hotkey_pin_clipboard,
         SettingId::HotkeyHistory => &cfg.hotkey_history,
+        SettingId::HotkeyRecord => &cfg.hotkey_record,
         _ => "",
     }
 }
@@ -490,6 +496,7 @@ fn set_hotkey(cfg: &mut Config, id: SettingId, value: String) {
         SettingId::HotkeyPickColor => cfg.hotkey_pick_color = value,
         SettingId::HotkeyPinClipboard => cfg.hotkey_pin_clipboard = value,
         SettingId::HotkeyHistory => cfg.hotkey_history = value,
+        SettingId::HotkeyRecord => cfg.hotkey_record = value,
         _ => {}
     }
 }
@@ -1909,6 +1916,7 @@ fn draw_settings(ctx: &CairoContext, ui: &SettingsUi) {
             "截图：拖动框选 · 单击选中元素/整屏 · Ctrl+O 识别选区文字 · Ctrl+Q 识别二维码 · Enter 复制",
             "贴图浏览：空格修补 · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · Ctrl+G 分组 · , / . 切 GIF 帧 · Ctrl+Space 播放",
             "贴图浏览：左/右键菜单 · 1/2 旋转 · 3/4 翻转",
+            "录制：按录制快捷键开始 / 停止；首次需在共享弹窗选择屏幕，之后自动恢复该选择",
             "历史：方向键选择 · Enter 复制 · Ctrl+P 贴图 · R 回放 · Del 删除",
         ];
         for (i, line) in lines.iter().enumerate() {
@@ -1916,8 +1924,8 @@ fn draw_settings(ctx: &CairoContext, ui: &SettingsUi) {
                 ctx,
                 line,
                 PAD + 4.0,
-                hy + i as f64 * 22.0,
-                if i == 3 { 12.5 } else { 12.5 },
+                hy + i as f64 * 20.0,
+                12.5,
                 t.dim,
                 false,
             );

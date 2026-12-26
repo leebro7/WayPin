@@ -1,6 +1,6 @@
 [package]
 name = "waypin"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -29,3 +29,4 @@ wl-clipboard-rs = "0.9.5"
 xkbcommon = "0.9.0"
 zbus = "5.19.0"
 rqrr = "0.11.0"
+pipewire = "0.10.1"

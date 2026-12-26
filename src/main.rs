@@ -20,6 +20,7 @@ mod picgo;
 mod pin;
 mod qr;
 mod redact;
+mod record;
 mod save;
 mod settings_ui;
 mod text;
@@ -39,7 +40,7 @@ use std::time::Duration;
 #[command(
     name = "waypin",
     version,
-    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / OCR / 二维码识别工具"
+    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / 录屏 / OCR / 二维码识别工具"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -87,6 +88,30 @@ enum Commands {
     /// 取色器：放大镜取色并复制 HEX + RGBA
     #[command(alias = "pick")]
     PickColor,
+    /// 录制屏幕（XDG Portal ScreenCast + PipeWire + ffmpeg；前台阻塞，Ctrl+C 结束）
+    Record {
+        /// 输出文件路径（默认按配置 record_dir / record_format 生成；扩展名 .mp4/.webm/.gif 决定格式）
+        #[arg(long, short)]
+        output: Option<String>,
+        /// 容器格式：mp4 | webm | gif（默认跟随配置或输出扩展名）
+        #[arg(long)]
+        format: Option<String>,
+        /// 帧率 1–120（默认跟随配置 record_fps，30）
+        #[arg(long)]
+        fps: Option<u32>,
+        /// 录制时长（秒）；省略则录制到 Ctrl+C / --stop / 再次按录制快捷键
+        #[arg(long)]
+        duration: Option<f64>,
+        /// 裁剪区域 X,Y,W,H（逻辑工作区坐标，例如 100,100,1280,720）
+        #[arg(long)]
+        region: Option<String>,
+        /// 不在视频中嵌入鼠标指针
+        #[arg(long)]
+        no_cursor: bool,
+        /// 停止正在进行的录制（守护进程录制走 IPC；独立 waypin record 走 PID 信号）
+        #[arg(long)]
+        stop: bool,
+    },
     /// 打开历史记录
     History,
     /// 打开 WaySetting 设置窗口
@@ -158,6 +183,15 @@ fn run(cmd: Commands) -> Result<()> {
             format,
             no_copy,
         } => run_upload_cli(file, &format, no_copy),
+        Commands::Record {
+            output,
+            format,
+            fps,
+            duration,
+            region,
+            no_cursor,
+            stop,
+        } => run_record_cli(output, format, fps, duration, region, no_cursor, stop),
         Commands::PickColor => send_or_start("pick-color"),
         Commands::History => send_or_start("history"),
         Commands::Settings => send_or_start("settings"),
@@ -225,6 +259,123 @@ fn run(cmd: Commands) -> Result<()> {
             Ok(())
         }
     }
+}
+
+struct RecordPidGuard(std::path::PathBuf);
+
+impl Drop for RecordPidGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Standalone screen recording (`waypin record`): blocks in the foreground
+/// until the duration expires, Ctrl+C/SIGTERM arrives, or `--stop` fires.
+fn run_record_cli(
+    output: Option<String>,
+    format: Option<String>,
+    fps: Option<u32>,
+    duration: Option<f64>,
+    region: Option<String>,
+    no_cursor: bool,
+    stop: bool,
+) -> Result<()> {
+    init_logging();
+    if stop {
+        let mut signaled = false;
+        let pid_path = record::record_pid_path();
+        if let Ok(text) = std::fs::read_to_string(&pid_path) {
+            if let Ok(pid) = text.trim().parse::<i32>() {
+                if pid > 1 && unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+                    signaled = true;
+                }
+            }
+        }
+        if ipc::is_running() {
+            let _ = ipc::send("record-stop");
+            signaled = true;
+        }
+        if signaled {
+            println!("已请求停止录制");
+            return Ok(());
+        }
+        println!("没有正在进行的录制");
+        return Ok(());
+    }
+
+    let cfg = Config::load();
+    let fmt = match format.as_deref() {
+        Some(f) => record::RecordFormat::parse(f)
+            .ok_or_else(|| anyhow::anyhow!("不支持的录制格式: {f}（可选 mp4 | webm | gif）"))?,
+        None => match output.as_deref() {
+            Some(p) => record::RecordFormat::from_path(std::path::Path::new(p))
+                .unwrap_or_else(|| record::RecordFormat::from_config(&cfg.record_format)),
+            None => record::RecordFormat::from_config(&cfg.record_format),
+        },
+    };
+    let out_path = match output {
+        Some(p) => config::expand_tilde(&p),
+        None => {
+            let dir = cfg.record_dir_path();
+            let stem = chrono::Local::now()
+                .format(&cfg.filename_template)
+                .to_string();
+            let mut candidate = dir.join(format!("{stem}.{}", fmt.ext()));
+            let mut n = 1;
+            while candidate.exists() {
+                candidate = dir.join(format!("{stem}_{n}.{}", fmt.ext()));
+                n += 1;
+            }
+            candidate
+        }
+    };
+    let mut opts = record::RecordOptions::new(out_path.clone(), fmt);
+    opts.fps = fps.unwrap_or(cfg.record_fps).clamp(1, record::MAX_FPS);
+    opts.duration = duration;
+    opts.region = match region {
+        Some(r) => Some(record::parse_region(&r)?),
+        None => None,
+    };
+    opts.cursor = !no_cursor;
+
+    record::install_signal_handlers();
+    let pid_path = record::record_pid_path();
+    if let Some(parent) = pid_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
+    let _pid_guard = RecordPidGuard(pid_path);
+
+    eprintln!(
+        "准备录制 {}（{} fps，{}）→ {}",
+        fmt.label(),
+        opts.fps,
+        match opts.duration {
+            Some(d) => format!("{d:.1} 秒"),
+            None => "按 Ctrl+C 或 waypin record --stop 停止".into(),
+        },
+        out_path.display()
+    );
+    let sum = match record::record_blocking(&opts) {
+        Ok(sum) => sum,
+        Err(e) if format!("{e:#}").contains("录制已取消") => {
+            println!("已取消录制");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    println!(
+        "已保存 {}（{}，{}×{}，{} fps，{:.2} 秒，{} 帧，丢弃 {}）",
+        sum.output.display(),
+        sum.format.label(),
+        sum.width,
+        sum.height,
+        sum.fps,
+        sum.elapsed,
+        sum.frames,
+        sum.dropped
+    );
+    Ok(())
 }
 
 /// CLI text recognition: run Tesseract directly on an image file or the
@@ -645,6 +796,7 @@ fn doctor() -> Result<()> {
         "wl-copy",
         "wl-paste",
         "tesseract",
+        "ffmpeg",
         "kbuildsycoca6",
         "kscreen-doctor",
         "gdbus",
@@ -657,6 +809,8 @@ fn doctor() -> Result<()> {
             .unwrap_or(false);
         writeln!(out, "工具 {tool}: {}", if ok { "可用" } else { "缺失" })?;
     }
+
+    writeln!(out, "录屏 ffmpeg: {}", record::ffmpeg_report())?;
 
     // Output layout (best effort).
     if let Ok(o) = Command::new("kscreen-doctor").arg("-o").output() {
@@ -678,6 +832,14 @@ fn doctor() -> Result<()> {
         cfg.save_dir_path().display(),
         cfg.history_limit,
         cfg.theme
+    )?;
+    writeln!(
+        out,
+        "录屏配置: 格式={} 帧率={} 目录={} 热键={}",
+        cfg.record_format,
+        cfg.record_fps,
+        cfg.record_dir_path().display(),
+        cfg.hotkey_record
     )?;
     Ok(())
 }

@@ -17,7 +17,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2-dev libpango1.0-dev pkg-config libxkbcommon-dev
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev pkg-config libxkbcommon-dev \
+            libpipewire-0.3-dev libspa-0.2-dev clang libclang-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -90,11 +91,11 @@ jobs:
             echo "Section: utils"
             echo "Priority: optional"
             echo "Architecture: amd64"
-            echo "Depends: libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libxkbcommon0"
-            echo "Recommends: tesseract-ocr, tesseract-ocr-chi-sim, curl"
+            echo "Depends: libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libxkbcommon0, libpipewire-0.3-0 | libpipewire-0.3-0t64"
+            echo "Recommends: ffmpeg, tesseract-ocr, tesseract-ocr-chi-sim, curl"
             echo "Maintainer: leebro7"
-            echo "Description: Wayland-native screenshot, annotation and pin tool"
-            echo " Snipaste-like screenshot / pin / color-pick / OCR /"
+            echo "Description: Wayland-native screenshot, annotation, pin and recording tool"
+            echo " Snipaste-like screenshot / pin / color-pick / OCR / recording /"
             echo " privacy-redaction tool for KDE Plasma 6 on Wayland."
           } > "$PKG/DEBIAN/control"
           dpkg-deb --build --root-owner-group "$PKG"

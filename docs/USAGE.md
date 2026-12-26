@@ -1,6 +1,6 @@
 # WayPin 使用说明
 
-Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 调优。
+Wayland 原生截图、标注、贴图、取色、屏幕录制工具，对标 Snipaste，针对 KDE Plasma 6 Wayland 调优。
 
 > 📚 文档导航：[安装教程](INSTALL.md) · [使用说明](USAGE.md) · [架构](ARCHITECTURE.md) · [Agent 指南](AGENT.md)
 
@@ -12,7 +12,8 @@ Wayland 原生截图、标注、贴图、取色工具，对标 Snipaste，针对
 
 - KDE Plasma 6（Wayland 会话）；其他实现 wlr-layer-shell / wlr-screencopy 的合成器亦可
 - 构建依赖：Rust 1.85+、`libcairo2-dev`、`libpango1.0-dev`
-- 可选：`tesseract-ocr`（OCR / 自动打码）、`curl`（PicGo HTTP 上传）
+- 可选：`tesseract-ocr`（OCR / 自动打码）、`curl`（PicGo HTTP 上传）、`ffmpeg`（屏幕录制必需；未安装时仅录屏不可用）
+- 构建时还需要 `libpipewire-0.3-dev`（含 `libspa-0.2-dev`）；`ffmpeg` 在运行时以子进程调用
 
 ### 构建
 
@@ -41,6 +42,7 @@ cargo build --release
 | `Ctrl+Alt+8` | 取色 |
 | `Ctrl+Alt+9` | 贴图（剪贴板内容） |
 | `Ctrl+Alt+0` | 历史记录 |
+| `Ctrl+Shift+1` | 录制屏幕（开始/停止） |
 
 ### 截图 overlay 内
 
@@ -107,6 +109,24 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 - MCP：`waypin_qr {path|clipboard|region}`；IPC：`qr-clipboard`
 - **可选自动打开浏览器**：WaySetting →「截图与标注」打开「识别二维码后打开链接（浏览器）」（配置 `qr_open_url = true`，默认关闭）。仅对 `http://` / `https://` 链接生效，内容照常复制到剪贴板。打开命令 `qr_open_cmd` 默认 `xdg-open`，可改成 `firefox`、`google-chrome` 或带参数的命令（按空白分词，URL 作为最后一个参数追加，不经过 shell）；命令找不到时不阻塞，仅日志警告。
 
+### 屏幕录制
+
+屏幕录制是一条**独立于截图 overlay** 的管线：不会打开截图界面，入口有全局快捷键（默认 `Ctrl+Shift+1`，开始后在共享弹窗阶段再按一次可取消，录制中再按一次结束）、托盘菜单「录制屏幕 / 停止录制」、以及命令行。输出格式为 **MP4（H.264 / yuv420p）**、**WebM（VP9）** 或 **GIF**（可选），默认 30 fps 保存到 `~/Videos/WayPin/`。
+
+| 入口 | 操作 |
+|---|---|
+| 全局快捷键（默认 `Ctrl+Shift+1`） | 开始录制 / 停止录制（WaySetting「快捷键」Tab 或 `hotkey_record` 可改） |
+| 托盘菜单 | 「录制屏幕」/「停止录制」（录制中动态切换） |
+| CLI | `waypin record [--output 文件] [--format mp4\|webm\|gif] [--fps N] [--duration 秒] [--region X,Y,W,H] [--no-cursor]` |
+| 停止 | 再按一次录制快捷键 / 托盘「停止录制」/ `waypin record --stop` / 独立 CLI 按 `Ctrl+C` |
+
+- **首次授权**：第一次开始录制时 KDE 弹出「与 … 共享屏幕」窗口，选择要录的显示器、或「共享完整工作区」（多显示器整块工作区，单个视频流），可勾选「允许在未来会话中恢复」。选择后 WayPin 把 portal 返回的恢复令牌保存到 `~/.local/share/waypin/screencast/<app-id>.token`，之后按录制快捷键会直接恢复同一选择、不再弹窗；删除该令牌文件可重新选择。守护进程的 app id 是 `waypin`；在终端/其他程序里运行 CLI 时 app id 跟随该程序（各自拥有独立令牌）。
+- **输出与配置**：默认目录 `record_dir = "~/Videos/WayPin"`，文件名沿用 `filename_template`，格式 `record_format`（`mp4` / `webm` / `gif`）与帧率 `record_fps`（1–120）在 `~/.config/waypin/config.toml` 配置。CLI 的 `--output` 扩展名（`.mp4` / `.webm` / `.gif`）决定格式，`--format` 可显式覆盖。
+- **区域录制**：`--region X,Y,W,H` 使用逻辑工作区坐标（与截图坐标系一致，例如本机整块工作区 `4600x1920`）；只录所选屏幕与区域的交集，超出部分会裁剪并告警，完全在所选屏幕外则报错。
+- **录制控制**：`--duration 秒` 到点自动结束；`--fps` 默认 30（1–120）；`--no-cursor` 不把鼠标指针嵌入画面（默认嵌入，由 KDE 在流中合成）。停止时即使仍停在 portal 授权弹窗阶段也会立刻关闭弹窗并取消，不会留下空文件。
+- **依赖**：录制使用 XDG Desktop Portal ScreenCast（KDE Plasma 6 自带）和系统 `ffmpeg`；没有 `ffmpeg` 时会直接报错提示安装，不影响其他功能。只录制视频，不采集音频。
+- **诊断**：`waypin doctor` 会显示 ffmpeg 版本、可用编码器（MP4/WebM/GIF）与当前录屏配置。
+
 ### OCR 文字识别
 
 - 贴图右键 → 识别文字（`Ctrl+O`）
@@ -171,6 +191,10 @@ upload_timeout_secs = 60      # 5–300
 | 上传失败 | PicGo GUI 未启动时会走 CLI 回退（首次约 2s）；`waypin config` 检查配置 |
 | 剪贴板贴图失败 | 确认合成器实现 `wlr-data-control` / `ext-data-control`（KWin 支持） |
 | daemon 异常 | `journalctl --user -u app-waypin -f`（systemd unit 方式运行时） |
+| 录屏报「未找到 ffmpeg」 | 安装系统 ffmpeg：`sudo apt install ffmpeg`，再用 `waypin doctor` 确认编码器 |
+| 每次录制都弹共享弹窗 | 删除 `~/.local/share/waypin/screencast/` 下对应令牌后重新选择并允许恢复；检查该目录是否可写 |
+| `--region` 报不在屏幕区域 | 区域使用工作区逻辑坐标；先用不带 `--region` 的方式确认所选屏幕/工作区位置与尺寸 |
+| 按热键没开始录制 | 查看 `journalctl --user -u app-waypin`；确认 KDE 全局快捷键里 WayPin 的「录制屏幕（开始/停止）」绑定正确 |
 
 ## License
 

@@ -4,12 +4,12 @@
 
 ## 总览
 
-WayPin 是单进程 Rust 应用：一个 daemon 承载 Wayland 事件循环（calloop），所有窗口（截图 overlay、贴图、历史、设置）都是 layer-shell surface，由同一事件循环驱动。耗时操作（OCR、上传、打码扫描）在独立线程执行，结果通过 calloop channel 送回主线程，保证 UI 永不阻塞。
+WayPin 是单进程 Rust 应用：一个 daemon 承载 Wayland 事件循环（calloop），所有窗口（截图 overlay、贴图、历史、设置）由同一事件循环驱动（overlay/贴图/历史是 layer-shell surface，设置是 xdg-shell 窗口）。耗时操作（OCR、上传、打码扫描、屏幕录制）在独立线程执行，结果通过 calloop channel 送回主线程，保证 UI 永不阻塞。屏幕录制完全独立于截图 overlay：由独立全局快捷键、托盘或 CLI 触发，不打开截图界面。
 
 ```mermaid
 flowchart TB
     subgraph Entry["🚀 入口 (main.rs)"]
-        CLI["CLI 子命令<br/>capture / pin / upload / redact-scan / ocr / config"]
+        CLI["CLI 子命令<br/>capture / pin / upload / record / ocr / config"]
         Daemon["daemon 事件循环"]
         MCPSrv["MCP stdio 服务"]
     end
@@ -38,6 +38,7 @@ flowchart TB
         OcrW["OCR worker<br/>ocr.rs + ocr_api.rs"]
         UpW["上传 worker<br/>picgo.rs"]
         RdW["打码 worker<br/>redact.rs"]
+        RecW["录屏 worker<br/>record.rs（独立线程）"]
     end
 
     ChCmd --> Overlay
@@ -54,6 +55,8 @@ flowchart TB
     Pin --> OcrW
     Pin --> UpW
     Hist --> UpW
+    Core -->|"record / record-stop"| RecW
+    CLI -->|"独立进程 record_blocking"| RecW
 
     subgraph Ext["🔌 外部服务"]
         KW["KWin / Wayland<br/>layer-shell, wlr-screencopy"]
@@ -63,7 +66,12 @@ flowchart TB
         Tess["tesseract"]
         Notif["org.freedesktop.Notifications"]
         Tray["StatusNotifierItem (ksni)"]
+        SC["ScreenCast Portal + PipeWire"]
+        FF["ffmpeg 子进程<br/>MP4 / WebM / GIF"]
     end
+
+    RecW --> SC
+    RecW -->|"rawvideo stdin"| FF
 
     Core --> KW
     Core --> Portal
@@ -78,27 +86,28 @@ flowchart TB
 
 | 模块 | 行数 | 职责 |
 |---|---|---|
-| `main.rs` | 620 | CLI 子命令表、入口分发 |
-| `app.rs` | 1500 | 全局状态、Wayland 协议 handler、事件循环、三组 channel、后台线程编排 |
-| `overlay.rs` | 2560 | 截图 overlay：框选、工具栏、标注会话、取色模式 |
-| `pin.rs` | 3010 | 贴图：独立小窗、缩放/旋转/翻转、再编辑、尺寸竞态栅栏 |
-| `history.rs` / `history_ui.rs` | 960 | 历史 PNG + JSON 索引；历史浏览面板 |
-| `settings_ui.rs` | 1870 | WaySetting 偏好窗口（常规/截图/上传/快捷键 4 个 Tab） |
-| `ui.rs` | 1060 | 自绘 UI 原语：工具栏、按钮、图标（cairo 绘制，无控件库） |
-| `annotate.rs` | 1180 | 标注模型（Shape/Doc）与 cairo 渲染，overlay 与贴图共享 |
+| `main.rs` | 845 | CLI 子命令表、入口分发、`waypin record` 命令行 |
+| `app.rs` | 1690 | 全局状态、Wayland 协议 handler、事件循环、三组 channel、后台线程编排、录屏开关 |
+| `overlay.rs` | 2590 | 截图 overlay：框选、工具栏、标注会话、取色模式 |
+| `pin.rs` | 3146 | 贴图：独立小窗、缩放/旋转/翻转、再编辑、尺寸竞态栅栏 |
+| `history.rs` / `history_ui.rs` | 1000 | 历史 PNG + JSON 索引；历史浏览面板 |
+| `settings_ui.rs` | 2085 | WaySetting 偏好窗口（常规/截图/上传/快捷键 4 个 Tab，5 个全局热键） |
+| `ui.rs` | 1064 | 自绘 UI 原语：工具栏、按钮、图标（cairo 绘制，无控件库） |
+| `annotate.rs` | 1182 | 标注模型（Shape/Doc）与 cairo 渲染，overlay 与贴图共享 |
 | `text.rs` | 840 | Pango + Cairo 文字排版渲染（含 IME preedit） |
 | `capture.rs` | 375 | 截图后端（KWin ScreenShot2 / wlr-screencopy），自动排除自身窗口 |
-| `frame.rs` | 510 | RGBA 图像缓冲，cairo surface / PNG 编解码、裁剪 |
-| `detect.rs` | 320 | 截图内 UI 元素检测（框选吸附） |
-| `qr.rs` | 二维码识别（`rqrr` 纯 Rust 解码，多码/2× 放大回退） |
-| `redact.rs` | 400 | 隐私打码规则引擎：18 类规则 + 边界校验 + 框合并 |
-| `ocr.rs` / `ocr_api.rs` | 740 | 本地 tesseract（TSV 词级坐标）+ 可插拔远程 OCR API |
-| `picgo.rs` | 1310 | PicGo 上传：HTTP 服务（heartbeat/鉴权/curl）+ CLI 回退 + 链接格式化 |
-| `clipboard.rs` | 160 | wlr-data-control 剪贴板读写 + 独立会话持有助手 |
-| `config.rs` | 740 | TOML 配置：加载、sanitize、持久化 |
-| `hotkeys.rs` | 250 | XDG Portal GlobalShortcuts 绑定 |
-| `tray.rs` / `notify.rs` / `ipc.rs` / `save.rs` / `history.rs` | — | 托盘、通知、单实例 IPC、保存辅助 |
-| `mcp.rs` | 1330 | MCP stdio 服务：13 个 `waypin_*` 工具 |
+| `frame.rs` | 512 | RGBA 图像缓冲，cairo surface / PNG 编解码、裁剪 |
+| `detect.rs` | 316 | 截图内 UI 元素检测（框选吸附） |
+| `qr.rs` | 244 | 二维码识别（`rqrr` 纯 Rust 解码，多码/2× 放大回退） |
+| `redact.rs` | 405 | 隐私打码规则引擎：18 类规则 + 边界校验 + 框合并 |
+| `ocr.rs` / `ocr_api.rs` | 739 | 本地 tesseract（TSV 词级坐标）+ 可插拔远程 OCR API |
+| `picgo.rs` | 1333 | PicGo 上传：HTTP 服务（heartbeat/鉴权/curl）+ CLI 回退 + 链接格式化 |
+| `record.rs` | 1712 | 屏幕录制：Portal ScreenCast + PipeWire 采集、区域裁剪、固定时间线补帧、ffmpeg 编码、恢复令牌 |
+| `clipboard.rs` | 176 | wlr-data-control 剪贴板读写 + 独立会话持有助手 |
+| `config.rs` | 848 | TOML 配置：加载、sanitize、持久化、录屏配置 |
+| `hotkeys.rs` | 257 | XDG Portal GlobalShortcuts 绑定（含 `record` 第 5 项） |
+| `tray.rs` / `notify.rs` / `ipc.rs` / `save.rs` / `history.rs` | — | 托盘（含动态「录制屏幕/停止录制」）、通知、单实例 IPC、保存辅助 |
+| `mcp.rs` | 1418 | MCP stdio 服务：13 个 `waypin_*` 工具（不含录屏） |
 | `deploy/xiaomi-ocr/` | — | 可选远程 OCR 的 Docker 部署（ollama + bridge） |
 
 ## 关键设计
@@ -124,3 +133,33 @@ capture 后端通过 KWin ScreenShot2 按窗口排除 WayPin 自身的 overlay/�
 - OCR / 打码默认完全本地（tesseract 子进程）
 - PicGo 上传是显式用户操作，密钥经临时 curl 配置文件传递（不进 argv）
 - `picgo_secret` / `ocr_api_key` 在 `waypin config` 输出中打码
+
+### 6. 屏幕录制管线（独立于截图 overlay）
+
+```mermaid
+sequenceDiagram
+    participant U as 全局快捷键 / 托盘 / CLI
+    participant D as daemon (record worker 线程)
+    participant P as xdg-desktop-portal ScreenCast
+    participant K as KDE 共享弹窗 / KWin
+    participant W as PipeWire 流
+    participant F as ffmpeg 子进程
+    U->>D: record / record-stop（或独立 CLI 前台阻塞）
+    D->>P: CreateSession → SelectSources(types=MONITOR, cursor_mode, persist_mode=2)
+    D->>P: Start（携带 restore_token；首次由用户在 KDE 弹窗选择）
+    P->>K: 无令牌/无效令牌时弹窗；有效令牌时直接恢复
+    P-->>D: streams(node_id, position?, size), restore_token
+    D->>P: OpenPipeWireRemote() → OwnedFd
+    D->>W: pw_stream 连接 node_id（BGRx/BGRA/RGBx/RGBA）
+    W-->>D: damage 帧（MemFd / MemPtr + chunk offset/size/stride）
+    D->>D: 按逻辑区域裁剪；固定 FPS 时间线重发最新帧补齐时长
+    D->>F: rawvideo stdin（bgr0/bgra/rgb0/rgba）
+    F-->>D: MP4(H.264 yuv420p +faststart) / WebM(VP9) / GIF(palettegen)
+```
+
+- **不经过 overlay**：全局快捷键 `record` 经 `app.rs::toggle_recording` 直接启动后台线程（`spawn_daemon_recording`），CLI 则前台阻塞（`record_blocking`）；截图流程与 overlay 代码不受影响。
+- **应用身份与恢复令牌**：portal 按调用方 cgroup 的 systemd unit 推导 app id。daemon 由 `systemd-run --unit=app-waypin` 启动，因此 app id 为 `waypin`；恢复令牌按 app id 存于 `~/.local/share/waypin/screencast/<app-id>.token`，录制后自动更新。
+- **固定帧率时间线**：KWin 只在画面变化（damage）时推帧；采集端按 `1/fps` 固定节拍写出最新一帧，保证静止画面也有正确帧率与时长；`--duration` 换算为 `round(duration*fps)` 帧后自动结束。
+- **取消语义**：等待 `Start`（弹窗阶段）期间，停止请求会通过另一条 D-Bus 调用 `Session.Close`，portal 以 response code 1 结束 Start 并关闭 KDE 弹窗；该取消只在 Start 等待窗口内生效，避免与 `OpenPipeWireRemote` 并发关闭会话导致后端卡死。
+- **编码交给外部 ffmpeg**：不引入 Rust 视频编码依赖；优先 `libx264`（回退 `mpeg4`）、`libvpx-vp9`（回退 `libvpx`）、`gif`。奇数宽高在滤镜中补成偶数以适配 `yuv420p`，失败时删除半成品文件并回报 stderr。
+- **编译/运行依赖**：编译期需要 `libpipewire-0.3-dev`（含 `libspa-0.2-dev`，`pipewire` crate 通过 bindgen 生成绑定）；运行时动态链接 `libpipewire-0.3.so.0`，并通过 `PATH` 调用系统 `ffmpeg`。

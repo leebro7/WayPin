@@ -45,6 +45,14 @@ pub struct Config {
     pub hotkey_pin_clipboard: String,
     pub hotkey_pick_color: String,
     pub hotkey_history: String,
+    /// Global shortcut toggling screen recording (start/stop).
+    pub hotkey_record: String,
+    /// Directory where screen recordings are saved. `~` is expanded.
+    pub record_dir: String,
+    /// Recording container: mp4 | webm | gif.
+    pub record_format: String,
+    /// Recording frame rate (1-120).
+    pub record_fps: u32,
     /// Tesseract language list for OCR.
     pub ocr_lang: String,
     /// Reserved external OCR API endpoint; empty uses local Tesseract.
@@ -100,6 +108,10 @@ impl Default for Config {
             hotkey_pin_clipboard: "CTRL+ALT+9".into(),
             hotkey_pick_color: "CTRL+ALT+8".into(),
             hotkey_history: "CTRL+ALT+0".into(),
+            hotkey_record: "CTRL+SHIFT+1".into(),
+            record_dir: "~/Videos/WayPin".into(),
+            record_format: "mp4".into(),
+            record_fps: 30,
             ocr_lang: "chi_sim+eng".into(),
             ocr_api_url: String::new(),
             ocr_api_key: String::new(),
@@ -202,6 +214,19 @@ impl Config {
             normalize_hotkey(&self.hotkey_pick_color).unwrap_or_else(|| "CTRL+ALT+8".into());
         self.hotkey_history =
             normalize_hotkey(&self.hotkey_history).unwrap_or_else(|| "CTRL+ALT+0".into());
+        self.hotkey_record =
+            normalize_hotkey(&self.hotkey_record).unwrap_or_else(|| "CTRL+SHIFT+1".into());
+        self.record_dir = self.record_dir.trim().to_string();
+        if self.record_dir.is_empty() {
+            self.record_dir = "~/Videos/WayPin".into();
+        }
+        self.record_format = match self.record_format.trim().to_ascii_lowercase().as_str() {
+            "webm" => "webm".into(),
+            "gif" => "gif".into(),
+            "mp4" => "mp4".into(),
+            _ => "mp4".into(),
+        };
+        self.record_fps = self.record_fps.clamp(1, 120);
         self.ocr_lang = self.ocr_lang.trim().to_string();
         if self.ocr_lang.is_empty() {
             self.ocr_lang = "chi_sim+eng".into();
@@ -257,6 +282,33 @@ impl Config {
             n += 1;
         }
         candidate
+    }
+
+    pub fn record_dir_path(&self) -> PathBuf {
+        expand_tilde(&self.record_dir)
+    }
+
+    /// Pick a fresh output path for a screen recording.
+    pub fn next_record_path(&self) -> PathBuf {
+        let now = chrono::Local::now();
+        let stem = now.format(&self.filename_template).to_string();
+        let ext = record_ext(&self.record_format);
+        let dir = self.record_dir_path();
+        let mut candidate = dir.join(format!("{stem}.{ext}"));
+        let mut n = 1;
+        while candidate.exists() {
+            candidate = dir.join(format!("{stem}_{n}.{ext}"));
+            n += 1;
+        }
+        candidate
+    }
+}
+
+pub fn record_ext(format: &str) -> &'static str {
+    match format.to_ascii_lowercase().as_str() {
+        "webm" => "webm",
+        "gif" => "gif",
+        _ => "mp4",
     }
 }
 
@@ -568,6 +620,10 @@ mod tests {
         c.picgo_cli_path = "/tmp/picgo".into();
         c.upload_copy_format = "html".into();
         c.upload_timeout_secs = 45;
+        c.hotkey_record = "CTRL+F8".into();
+        c.record_dir = "/tmp/waypin-rec".into();
+        c.record_format = "webm".into();
+        c.record_fps = 24;
         let path =
             std::env::temp_dir().join(format!("waypin-config-test-{}.toml", std::process::id()));
         c.save_to(&path).expect("save config");
@@ -599,6 +655,10 @@ mod tests {
         assert_eq!(loaded.picgo_cli_path, "/tmp/picgo");
         assert_eq!(loaded.upload_copy_format, "html");
         assert_eq!(loaded.upload_timeout_secs, 45);
+        assert_eq!(loaded.hotkey_record, "CTRL+F8");
+        assert_eq!(loaded.record_dir, "/tmp/waypin-rec");
+        assert_eq!(loaded.record_format, "webm");
+        assert_eq!(loaded.record_fps, 24);
     }
 
     #[test]
@@ -710,6 +770,47 @@ mod tests {
         assert_eq!(normalize_hotkey("ctrl+alt"), None);
         assert_eq!(normalize_hotkey("ctrl+a+b"), None);
         assert_eq!(normalize_hotkey("a"), None);
+        assert_eq!(
+            normalize_hotkey("ctrl + shift + 1").as_deref(),
+            Some("CTRL+SHIFT+1")
+        );
+        assert_eq!(
+            normalize_hotkey("ctrl+f8").as_deref(),
+            Some("CTRL+F8")
+        );
+    }
+
+    #[test]
+    fn record_defaults_and_sanitize() {
+        let mut c = Config::default();
+        assert_eq!(c.hotkey_record, "CTRL+SHIFT+1");
+        assert_eq!(c.record_dir, "~/Videos/WayPin");
+        assert_eq!(c.record_format, "mp4");
+        assert_eq!(c.record_fps, 30);
+        // Legacy config (no recording keys) loads defaults.
+        let legacy: Config = toml::from_str("theme = \"dark\"").unwrap();
+        assert_eq!(legacy.hotkey_record, "CTRL+SHIFT+1");
+        assert_eq!(legacy.record_format, "mp4");
+        assert_eq!(legacy.record_fps, 30);
+
+        c.hotkey_record = "ctrl + f8".into();
+        c.record_dir = "  ".into();
+        c.record_format = "WEBM".into();
+        c.record_fps = 0;
+        c.sanitize();
+        assert_eq!(c.hotkey_record, "CTRL+F8");
+        assert_eq!(c.record_dir, "~/Videos/WayPin");
+        assert_eq!(c.record_format, "webm");
+        assert_eq!(c.record_fps, 1);
+
+        c.hotkey_record = "bogus".into();
+        c.record_format = "mkv".into();
+        c.record_fps = 999;
+        c.sanitize();
+        assert_eq!(c.hotkey_record, "CTRL+SHIFT+1");
+        assert_eq!(c.record_format, "mp4");
+        assert_eq!(c.record_fps, 120);
+        assert_eq!(record_ext("gif"), "gif");
     }
 
     #[test]

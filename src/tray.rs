@@ -3,11 +3,14 @@
 use crate::config;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+static TRAY_HANDLE: Mutex<Option<Handle<WayPinTray>>> = Mutex::new(None);
 
 pub struct WayPinTray {
     on_command: Arc<dyn Fn(&str) + Send + Sync>,
     autostart: bool,
+    recording: bool,
 }
 
 impl ksni::Tray for WayPinTray {
@@ -84,6 +87,20 @@ impl ksni::Tray for WayPinTray {
             }
             .into(),
             StandardItem {
+                label: if self.recording {
+                    "停止录制".into()
+                } else {
+                    "录制屏幕".into()
+                },
+                activate: cmd(if self.recording {
+                    "record-stop"
+                } else {
+                    "record"
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: "取消贴图穿透".into(),
                 activate: cmd("pins-unpass"),
                 ..Default::default()
@@ -134,8 +151,28 @@ pub fn spawn(
     let tray = WayPinTray {
         on_command,
         autostart: config::autostart_enabled(),
+        recording: crate::record::is_recording(),
     };
-    tray.assume_sni_available(true).spawn()
+    let handle = tray.assume_sni_available(true).spawn()?;
+    if let Ok(mut slot) = TRAY_HANDLE.lock() {
+        *slot = Some(handle.clone());
+    }
+    Ok(handle)
+}
+
+/// Rebuild the tray menu after the recording state changed (no-op in CLI
+/// processes that never spawned a tray).
+pub fn refresh() {
+    let recording = crate::record::is_recording();
+    let handle = match TRAY_HANDLE.lock() {
+        Ok(slot) => slot.clone(),
+        Err(e) => e.into_inner().clone(),
+    };
+    if let Some(handle) = handle {
+        let _ = handle.update(move |tray: &mut WayPinTray| {
+            tray.recording = recording;
+        });
+    }
 }
 
 /// Render a simple 32x32 icon: rounded accent square with a white viewfinder.

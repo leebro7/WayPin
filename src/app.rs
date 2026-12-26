@@ -383,6 +383,15 @@ impl App {
             "pins-close-all" => self.pins_close_all(),
             "history" => self.open_history(),
             "settings" => self.open_settings(),
+            "record" => self.toggle_recording(),
+            "record-stop" => {
+                if crate::record::is_recording() {
+                    log::info!("stopping screen recording");
+                    crate::record::request_stop();
+                } else {
+                    log::info!("record-stop: no active recording");
+                }
+            }
             "reload-config" => {
                 self.config = Config::load();
                 if let Some(ui) = self.settings_ui.as_mut() {
@@ -399,6 +408,9 @@ impl App {
                 self.pins.clear();
             }
             "quit" => {
+                if crate::record::is_recording() {
+                    crate::record::request_stop();
+                }
                 self.exit = true;
                 self.close_overlay();
                 self.pin_menu = None;
@@ -438,6 +450,27 @@ impl App {
                 } else {
                     log::warn!("unknown command: {other}");
                 }
+            }
+        }
+    }
+
+    /// Start screen recording, or stop it when one is already running
+    /// (global shortcut / tray toggle). Never touches the capture overlay.
+    fn toggle_recording(&mut self) {
+        if crate::record::is_recording() {
+            log::info!("stopping screen recording");
+            crate::record::request_stop();
+            return;
+        }
+        let cfg = self.config.clone();
+        let format = crate::record::RecordFormat::from_config(&cfg.record_format);
+        let output = cfg.next_record_path();
+        let mut opts = crate::record::RecordOptions::new(output, format);
+        opts.fps = cfg.record_fps.clamp(1, crate::record::MAX_FPS);
+        if let Err(e) = crate::record::spawn_daemon_recording(&cfg, opts) {
+            log::warn!("record: {e:#}");
+            if cfg.notifications {
+                crate::notify::notify("录制失败", &format!("{e:#}"));
             }
         }
     }

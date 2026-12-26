@@ -9,6 +9,7 @@
 - **可选组件**：
   - `tesseract-ocr` + 中文语言包 —— 文字识别 / 隐私自动打码（未安装时自动下载语言包到 `~/.local/share/waypin/tessdata/`）
   - `curl` —— PicGo HTTP 上传
+  - `ffmpeg` —— 屏幕录制（MP4 / WebM / GIF 编码；不装只影响录屏，不影响截图/贴图/OCR）
   - [PicGo](https://github.com/Molunerfinn/PicGo)（GUI 或 Core CLI）—— 图床上传
 
 ## 方式一：发行包（推荐）
@@ -28,7 +29,7 @@ chmod +x WayPin-*_x86_64.AppImage
 sudo mv WayPin-*_x86_64.AppImage /opt/waypin.AppImage   # 可选：放到固定路径
 ```
 
-AppImage 自带全部动态库（cairo/pango/xkbcommon 等），无需安装依赖。
+AppImage 自带全部动态库（cairo/pango/xkbcommon/pipewire 等），无需安装依赖；屏幕录制仍调用系统的 `ffmpeg`（`sudo apt install ffmpeg`）。
 
 安装后跳转到[「安装后配置」](#安装后配置)。
 
@@ -37,7 +38,8 @@ AppImage 自带全部动态库（cairo/pango/xkbcommon 等），无需安装依�
 ```sh
 # 构建依赖（Ubuntu 22.04+ / Debian）
 sudo apt install git cargo libcairo2-dev libpango1.0-dev \
-                 pkg-config libxkbcommon-dev
+                 pkg-config libxkbcommon-dev \
+                 libpipewire-0.3-dev libspa-0.2-dev
 
 git clone https://github.com/leebro7/WayPin.git
 cd WayPin
@@ -83,7 +85,11 @@ waypin autostart on  # 开机自启（生成 systemd user unit）
 waypin doctor
 ```
 
-输出会话类型、daemon 状态、desktop 文件授权检查等。
+输出会话类型、daemon 状态、desktop 文件授权检查、`ffmpeg` 录屏编码器与录屏配置等。
+
+### 4. 屏幕录制（可选）
+
+装配 `ffmpeg`，按录制快捷键（默认 `Ctrl+Shift+1`）或托盘「录制屏幕」。首次会弹出 KDE 屏幕共享授权窗，选择显示器或「共享完整工作区」并允许共享即可；之后 WayPin 用 portal 恢复令牌自动恢复该选择。输出默认在 `~/Videos/WayPin/`，配置项 `record_dir` / `record_format` / `record_fps` / `hotkey_record` 见 [USAGE.md](USAGE.md#屏幕录制)。
 
 ## 卸载
 
@@ -102,3 +108,5 @@ rm -rf ~/.config/waypin ~/.local/share/waypin        # 配置与历史（谨慎�
 | 截图全黑 / 无响应 | 未做 KWin 授权（见上文第 1 步），或非 Plasma 环境 |
 | 快捷键不生效 | Portal 服务异常，`waypin doctor` 检查； Plasma 会话注销重登 |
 | AppImage 启动报缺库 | 确认下载的是官方 Release 产物（已捆绑依赖），不要用 `--appimage-extract` 后的裸二进制 |
+| 录屏报「未找到 ffmpeg」/ 编码器缺失 | `sudo apt install ffmpeg`（需含 libx264、libvpx-vp9），`waypin doctor` 查看编码器状态 |
+| 每次录制都弹共享弹窗 | 删除 `~/.local/share/waypin/screencast/` 下对应 `.token` 文件后重新选择屏幕并允许恢复 |

@@ -95,6 +95,41 @@ frames[0].save("/tmp/anim.gif", save_all=True, append_images=frames[1:],
 - 上传：mock PicGo 日志 `/upload` 的 `list` 应为 `.gif` 路径（CLI `waypin upload x.gif`、MCP `waypin_upload {clipboard:true|path}`）
 - 修改过的 GIF 贴图（标注/缩放/旋转/翻转）复制、保存、上传走当前渲染帧静态图
 
+## 屏幕录制测试
+
+录屏用 CLI 最方便验证（无需操作托盘/热键；debug 二进制同样支持）：
+
+```sh
+# MP4：整屏（首次会弹 KDE 共享弹窗，选显示器或「共享完整工作区」）
+RUST_LOG=info,waypin=debug,zbus=warn waypin record --duration 3 --output /tmp/rec.mp4
+ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate,nb_frames,pix_fmt -of default=nw=1 /tmp/rec.mp4
+
+# WebM + 区域裁剪（工作区逻辑坐标）；GIF + 奇数宽高（yuv420p 会自动补成偶数）
+waypin record --duration 2 --format webm --region 1700,400,640,360 --output /tmp/rec.webm
+waypin record --duration 1 --format gif  --region 1700,400,641,361 --output /tmp/rec.gif
+waypin record --duration 1 --no-cursor --output /tmp/rec_nocursor.mp4
+
+# 不限时录制，随后停止（CLI 会写 $XDG_RUNTIME_DIR/waypin-record-<uid>.pid）
+(waypin record --output /tmp/rec_stop.mp4 &); sleep 3; waypin record --stop
+
+# 错误路径
+PATH=/nonexistent /usr/bin/timeout 5 /abs/path/waypin record --duration 1 --output /tmp/nope.mp4  # 缺 ffmpeg
+waypin record --duration 1 --region 9000,9000,100,100 --output /tmp/nope.mp4                      # 区域在屏幕外
+```
+
+- **恢复令牌**：首次选择屏幕后 portal 返回恢复令牌，保存在 `~/.local/share/waypin/screencast/<app-id>.token`；删除该目录下 `.token` 可强制重新弹窗。app id 取自 cgroup 的 systemd unit（daemon 是 `app-waypin.service` → `waypin`；从终端/IDE 里跑 CLI 则跟随那个程序的 app id，例如 `ai.opencode.desktop`），所以守护进程与不同终端各自记住自己的屏幕选择。
+- **daemon 录制**（不走 CLI）：
+
+```sh
+python3 -c 'import socket;s=socket.socket(socket.AF_UNIX);s.connect("/run/user/1000/waypin/ipc.sock");s.sendall(b"record\n");print(s.recv(32))'
+# 观察 journal 出现 "record: capturing …" 后停止：
+python3 -c 'import socket;s=socket.socket(socket.AF_UNIX);s.connect("/run/user/1000/waypin/ipc.sock");s.sendall(b"record-stop\n");print(s.recv(32))'
+```
+
+  托盘菜单项在录制期间会从「录制屏幕」切为「停止录制」；共享弹窗尚未确认时 `record-stop` 会通过 `Session.Close` 关闭弹窗并取消录制，journal 出现 `recording cancelled: 录制已取消`，不产生输出文件。
+- **自动化点击 KDE 共享弹窗（仅测试用，不进产品）**：KDE 弹窗是 AT-SPI 可访问的 Qt 应用 `xdg-desktop-portal-kde`，frame 名称形如「与 WayPin 共享屏幕」/「与 OpenCode 共享屏幕」，内部 `button` 名称为 `笔记本屏幕`、`Lenovo Group Limited LEN TE20-14 (HDMI-A-1)`、`Dell Inc. DELL P2312H (DP-2)`、`共享完整工作区` 等，可用 python `gi.repository.Atspi` 的 `Atspi.Action.do_action(btn, 0)` 触发。点击「共享完整工作区」得到一个 `4600x1920` 的单一流（此时 portal 不返回 `position`，按工作区原点 `(0,0)` 处理）。
+- **实测（2026-12-26，KDE 6.6.7 / ffmpeg 8.0.1）**：MP4 `1920x1080 h264 yuv420p 30fps 90 帧 3.000s`；WebM 区域 `640x360`；GIF 区域 `641x361`（`GIF89a`，30 帧）；奇数区域 MP4 输出 `642x362`（pad 到偶数）；工作区流 `4600x1920`；`--stop` 后 CLI 与 daemon 均正常收尾并生成可播放文件。
+
 ## 打码扫描调试
 
 ```sh
@@ -139,5 +174,9 @@ waypin upload test.png --no-copy
 | CJK 单字分词导致正则失配 | REDACT_RULES.md |
 | Rust regex 无 lookaround | REDACT_RULES.md |
 | WayPin 截图排除自身窗口（拿自己贴图当测试靶永远截不到） | PROTOCOLS.md |
+| 录屏只有几帧/时长极短（KWin 只按 damage 推帧，必须按目标帧率固定时间线补发最新帧） | 见上文「屏幕录制测试」 |
+| 共享完整工作区流没有 `position` 属性（按 `(0,0)` 处理）；恢复到「共享完整工作区」后用 `--region` 也能裁剪 | 见上文「屏幕录制测试」 |
+| 取消录制时关闭 portal 会话可立即关掉共享弹窗，但只能在 Start 等待期间关闭；不要在 OpenPipeWireRemote 期间并发关闭（可能卡住 portal 后端） | `record.rs` `PendingSessionGuard` |
+| 强行杀掉正在录屏的客户端后，下一次 portal 调用可能卡顿 15–30 秒（等后端清理） | 尽量用 `record-stop` / `--stop` 正常停止 |
 
 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [PROTOCOLS.md](PROTOCOLS.md)

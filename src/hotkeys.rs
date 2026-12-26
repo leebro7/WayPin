@@ -1,7 +1,7 @@
 //! Global shortcuts via `org.freedesktop.portal.GlobalShortcuts` (v2).
 //!
 //! KWin's portal backend (KGlobalAccel) owns the actual key grabs. We create a
-//! portal session, bind four shortcuts, then listen for `Activated` signals.
+//! portal session, bind the configured shortcuts, then listen for `Activated` signals.
 //! Nothing here touches KGlobalAccel's D-Bus API directly.
 
 use crate::config::Config;
@@ -52,16 +52,22 @@ pub fn default_shortcuts(cfg: &Config) -> Vec<ShortcutDef> {
             preferred_trigger: trig(&cfg.hotkey_history),
             command: "history",
         },
+        ShortcutDef {
+            id: "record",
+            description: "录制屏幕（开始/停止）",
+            preferred_trigger: trig(&cfg.hotkey_record),
+            command: "record",
+        },
     ]
 }
 
-fn sender_fragment(conn: &Connection) -> String {
+pub(crate) fn sender_fragment(conn: &Connection) -> String {
     conn.unique_name()
         .map(|n| n.to_string().trim_start_matches(':').replace('.', "_"))
         .unwrap_or_default()
 }
 
-fn request_path(conn: &Connection, token: &str) -> String {
+pub(crate) fn request_path(conn: &Connection, token: &str) -> String {
     format!(
         "/org/freedesktop/portal/desktop/request/{}/{}",
         sender_fragment(conn),
@@ -69,7 +75,7 @@ fn request_path(conn: &Connection, token: &str) -> String {
     )
 }
 
-fn new_token(prefix: &str) -> String {
+pub(crate) fn new_token(prefix: &str) -> String {
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -79,7 +85,7 @@ fn new_token(prefix: &str) -> String {
 
 /// Invoke a portal Request-based method, waiting for its `Response` signal.
 /// Returns the results map, or an error when the response code is non-zero.
-fn call_request<B>(
+pub(crate) fn call_request<B>(
     conn: &Connection,
     proxy: &Proxy<'_>,
     method: &str,

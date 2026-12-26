@@ -95,3 +95,4 @@ waypin_ui_action {action: "close-popups"} → 关闭所有贴图/弹窗（会清
 5. 打码扫描要求 tesseract 可用；不可用时返回错误，可建议用户 `sudo apt install tesseract-ocr`
 6. daemon 未运行时多数工具报错；可建议 `waypin start`
 7. 历史文件路径可直接当普通文件用（`path` 参数），历史目录 `~/.local/share/waypin/history/`
+8. 屏幕录制未暴露为 MCP 工具（首次需用户在 KDE 共享弹窗中授权，且属于长时操作）；用户明确要求时可执行 `waypin record --duration N --output /path/file.mp4`，或让用户用全局快捷键 / 托盘启动
