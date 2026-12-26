@@ -48,8 +48,8 @@ jobs:
             AppDir/usr/share/applications/waypin.desktop
           python3 packaging/make_icon.py \
             AppDir/usr/share/icons/hicolor/256x256/apps/waypin.png
-          sed "s/@VERSION@/${GITHUB_REF_NAME#v}/" packaging/waypin.appdata.xml \
-            > AppDir/usr/share/metainfo/waypin.appdata.xml
+          sed "s/@VERSION@/${GITHUB_REF_NAME#v}/" packaging/io.github.leebro7.WayPin.metainfo.xml \
+            > AppDir/usr/share/metainfo/io.github.leebro7.WayPin.metainfo.xml
 
       - name: Build AppImage (linuxdeploy bundles shared libs)
         run: |
