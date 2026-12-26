@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>waypin</id>
+  <id>io.github.leebro7.WayPin</id>
   <name>WayPin</name>
   <summary>Wayland-native screenshot, annotation, pin and screen recording tool</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -10,6 +10,10 @@
     OCR and privacy-redaction tool for KDE Plasma 6 on Wayland. Written in Rust.</p>
   </description>
   <launchable type="desktop-id">waypin.desktop</launchable>
+  <url type="homepage">https://github.com/leebro7/WayPin</url>
+  <developer id="github.com.leebro7">
+    <name>leebro7</name>
+  </developer>
   <content_rating type="oars-1.1"/>
   <provides>
     <binary>waypin</binary>
