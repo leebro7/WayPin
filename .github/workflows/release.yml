@@ -23,7 +23,7 @@ jobs:
       - name: Resolve version
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VERSION="${VERSION}"
+            VERSION="${GITHUB_REF_NAME#v}"
           else
             VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           fi
