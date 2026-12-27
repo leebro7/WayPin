@@ -165,5 +165,5 @@ sequenceDiagram
 - **应用身份与恢复令牌**：portal 按调用方 cgroup 的 systemd unit 推导 app id。daemon 由 `systemd-run --unit=app-waypin` 启动，因此 app id 为 `waypin`；恢复令牌按 app id 存于 `~/.local/share/waypin/screencast/<app-id>.token`，录制后自动更新。overlay 选区 GIF 由 daemon 线程录制，使用 `waypin` 令牌对应的屏幕/工作区（需要包含选区）。
 - **固定帧率时间线**：KWin 只在画面变化（damage）时推帧；采集端按 `1/fps` 固定节拍写出最新一帧，保证静止画面也有正确帧率与时长；`--duration` 换算为 `round(duration*fps)` 帧后自动结束。
 - **取消语义**：等待 `Start`（弹窗阶段）期间，停止请求会通过另一条 D-Bus 调用 `Session.Close`，portal 以 response code 1 结束 Start 并关闭 KDE 弹窗；该取消只在 Start 等待窗口内生效，避免与 `OpenPipeWireRemote` 并发关闭会话导致后端卡死。
-- **编码交给外部 ffmpeg**：WayPin 只保留 GIF（`gif` 编码器 + `palettegen/paletteuse`；不引入 Rust 编码依赖，不采集音频）；失败时删除半成品文件并回报 stderr。MP4/WebM/音频/延迟/分应用音频等完整录屏由独立应用 **wayrecording** 承担，不在本仓库。
+- **编码交给外部 ffmpeg**：WayPin 只保留 GIF（`gif` 编码器 + `palettegen/paletteuse`；不引入 Rust 编码依赖，不采集音频）；失败时删除半成品文件并回报 stderr。MP4/WebM/音频/延迟/分应用音频等完整录屏由独立应用 **[WayRecording](https://github.com/leebro7/WayRecording)** 承担，不在本仓库。
 - **编译/运行依赖**：编译期需要 `libpipewire-0.3-dev`（含 `libspa-0.2-dev`，`pipewire` crate 通过 bindgen 生成绑定）；运行时动态链接 `libpipewire-0.3.so.0`，并通过 `PATH` 调用系统 `ffmpeg`。

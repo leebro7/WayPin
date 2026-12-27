@@ -112,7 +112,7 @@ WaySetting 设置窗口支持：**按住标题栏拖动**移动窗口、**拖拽
 
 ### GIF 录制
 
-WayPin 只保留 **GIF 录制**（MP4/WebM、音频、延迟开启、分应用音频等完整录屏能力在独立的 **wayrecording** 应用里，不在本仓库）。录制基于 XDG Portal ScreenCast + PipeWire 采集，外部 `ffmpeg` 编码 GIF，默认 30 fps 保存到 `~/Videos/WayPin/`。
+WayPin 只保留 **GIF 录制**（MP4/WebM、音频、延迟开启、分应用音频等完整录屏能力在独立的 **[WayRecording](https://github.com/leebro7/WayRecording)** 应用里，不在本仓库）。录制基于 XDG Portal ScreenCast + PipeWire 采集，外部 `ffmpeg` 编码 GIF，默认 30 fps 保存到 `~/Videos/WayPin/`。
 
 | 入口 | 操作 |
 |---|---|

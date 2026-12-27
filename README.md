@@ -14,7 +14,7 @@ Wayland 原生截图、标注、贴图、取色、GIF 录制工具，对标 Snip
 - **贴图（Pin）**：剪贴板/文件贴屏、缩放旋转翻转、贴图后继续标注、文字编辑、透明度调节、贴图尺寸协议竞态修复（`wl_display.sync` 栅栏）
 - **GIF 动图**：剪贴板或文件 GIF 贴图逐帧播放（`,` / `.` 切帧、`Ctrl+Space` 播放/暂停），复制/保存/上传保留原始 GIF 动画
 - **取色器**：放大镜取色，复制 `#RRGGBB[AA]` + `rgba()`；`Shift+左键` 仅复制 HEX、`Shift+右键` 仅复制 RGB
-- **GIF 录制**：截图 overlay 里选区后按 `Ctrl+G` 或点工具栏 GIF 按钮，把当前选区录成 GIF（先关闭 overlay 再录制，画面不含工具栏）；也可用全局快捷键（默认 `Ctrl+Shift+1`，开始/停止）、托盘「录制 GIF / 停止录制 GIF」或 `waypin record` 录制整屏。XDG Portal ScreenCast + PipeWire 采集，外部 `ffmpeg` 编码 GIF；支持 `--region` 裁切、帧率、限时、无光标、`--stop`。WayPin 只保留 GIF 录制；MP4/WebM/音频等完整录屏在独立的 wayrecording 应用
+- **GIF 录制**：截图 overlay 里选区后按 `Ctrl+G` 或点工具栏 GIF 按钮，把当前选区录成 GIF（先关闭 overlay 再录制，画面不含工具栏）；也可用全局快捷键（默认 `Ctrl+Shift+1`，开始/停止）、托盘「录制 GIF / 停止录制 GIF」或 `waypin record` 录制整屏。XDG Portal ScreenCast + PipeWire 采集，外部 `ffmpeg` 编码 GIF；支持 `--region` 裁切、帧率、限时、无光标、`--stop`。WayPin 只保留 GIF 录制；MP4/WebM/音频等完整录屏在独立的 [WayRecording](https://github.com/leebro7/WayRecording) 应用
 - **隐私自动打码**：本地 Tesseract 词级 OCR + 正则规则识别手机号/身份证/银行卡/邮箱/IP/API 密钥/JWT/网址/验证码/微信号/QQ/订单号/密码/姓名/地址等，一键生成不透明纯色遮挡矩形（全程本机，无外传）
 - **OCR 文字识别**：本地 tesseract（自动下载中文语言包），可配置远程 OCR API
 - **二维码识别**：纯 Rust 解码（`rqrr`，本地离线），截图选区 `Ctrl+Q`、贴图 `Ctrl+Q`、托盘或 `waypin qr`，识别后自动复制内容；可选自动用浏览器打开 http/https 链接（WaySetting 开关，命令默认 `xdg-open`，可自定义）
