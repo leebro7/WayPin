@@ -40,7 +40,7 @@ use std::time::Duration;
 #[command(
     name = "waypin",
     version,
-    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / 录屏 / OCR / 二维码识别工具"
+    about = "Wayland 原生截图 / 标注 / 贴图 / 取色 / GIF 录制 / OCR / 二维码识别工具"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -88,14 +88,11 @@ enum Commands {
     /// 取色器：放大镜取色并复制 HEX + RGBA
     #[command(alias = "pick")]
     PickColor,
-    /// 录制屏幕（XDG Portal ScreenCast + PipeWire + ffmpeg；前台阻塞，Ctrl+C 结束）
+    /// 录制 GIF（XDG Portal ScreenCast + PipeWire + ffmpeg；前台阻塞，Ctrl+C 结束）
     Record {
-        /// 输出文件路径（默认按配置 record_dir / record_format 生成；扩展名 .mp4/.webm/.gif 决定格式）
+        /// 输出文件路径（默认按配置 record_dir 生成 .gif；扩展名需为 .gif，省略扩展名自动补 .gif）
         #[arg(long, short)]
         output: Option<String>,
-        /// 容器格式：mp4 | webm | gif（默认跟随配置或输出扩展名）
-        #[arg(long)]
-        format: Option<String>,
         /// 帧率 1–120（默认跟随配置 record_fps，30）
         #[arg(long)]
         fps: Option<u32>,
@@ -105,10 +102,10 @@ enum Commands {
         /// 裁剪区域 X,Y,W,H（逻辑工作区坐标，例如 100,100,1280,720）
         #[arg(long)]
         region: Option<String>,
-        /// 不在视频中嵌入鼠标指针
+        /// 不在 GIF 中嵌入鼠标指针
         #[arg(long)]
         no_cursor: bool,
-        /// 停止正在进行的录制（守护进程录制走 IPC；独立 waypin record 走 PID 信号）
+        /// 停止正在进行的 GIF 录制（守护进程录制走 IPC；独立 waypin record 走 PID 信号）
         #[arg(long)]
         stop: bool,
     },
@@ -185,13 +182,12 @@ fn run(cmd: Commands) -> Result<()> {
         } => run_upload_cli(file, &format, no_copy),
         Commands::Record {
             output,
-            format,
             fps,
             duration,
             region,
             no_cursor,
             stop,
-        } => run_record_cli(output, format, fps, duration, region, no_cursor, stop),
+        } => run_record_cli(output, fps, duration, region, no_cursor, stop),
         Commands::PickColor => send_or_start("pick-color"),
         Commands::History => send_or_start("history"),
         Commands::Settings => send_or_start("settings"),
@@ -269,11 +265,10 @@ impl Drop for RecordPidGuard {
     }
 }
 
-/// Standalone screen recording (`waypin record`): blocks in the foreground
+/// Standalone GIF recording (`waypin record`): blocks in the foreground
 /// until the duration expires, Ctrl+C/SIGTERM arrives, or `--stop` fires.
 fn run_record_cli(
     output: Option<String>,
-    format: Option<String>,
     fps: Option<u32>,
     duration: Option<f64>,
     region: Option<String>,
@@ -296,39 +291,30 @@ fn run_record_cli(
             signaled = true;
         }
         if signaled {
-            println!("已请求停止录制");
+            println!("已请求停止 GIF 录制");
             return Ok(());
         }
-        println!("没有正在进行的录制");
+        println!("没有正在进行的 GIF 录制");
         return Ok(());
     }
 
     let cfg = Config::load();
-    let fmt = match format.as_deref() {
-        Some(f) => record::RecordFormat::parse(f)
-            .ok_or_else(|| anyhow::anyhow!("不支持的录制格式: {f}（可选 mp4 | webm | gif）"))?,
-        None => match output.as_deref() {
-            Some(p) => record::RecordFormat::from_path(std::path::Path::new(p))
-                .unwrap_or_else(|| record::RecordFormat::from_config(&cfg.record_format)),
-            None => record::RecordFormat::from_config(&cfg.record_format),
-        },
-    };
     let out_path = match output {
-        Some(p) => config::expand_tilde(&p),
-        None => {
-            let dir = cfg.record_dir_path();
-            let stem = chrono::Local::now()
-                .format(&cfg.filename_template)
-                .to_string();
-            let mut candidate = dir.join(format!("{stem}.{}", fmt.ext()));
-            let mut n = 1;
-            while candidate.exists() {
-                candidate = dir.join(format!("{stem}_{n}.{}", fmt.ext()));
-                n += 1;
+        Some(p) => {
+            let path = config::expand_tilde(&p);
+            match path.extension().and_then(|e| e.to_str()) {
+                Some(ext) if ext.eq_ignore_ascii_case("gif") => path,
+                Some(ext) => {
+                    anyhow::bail!(
+                        "WayPin 仅保留 GIF 录制，输出文件扩展名需为 .gif（收到 .{ext}）"
+                    );
+                }
+                None => path.with_extension("gif"),
             }
-            candidate
         }
+        None => cfg.next_record_path(),
     };
+    let fmt = record::RecordFormat::Gif;
     let mut opts = record::RecordOptions::new(out_path.clone(), fmt);
     opts.fps = fps.unwrap_or(cfg.record_fps).clamp(1, record::MAX_FPS);
     opts.duration = duration;
@@ -347,8 +333,7 @@ fn run_record_cli(
     let _pid_guard = RecordPidGuard(pid_path);
 
     eprintln!(
-        "准备录制 {}（{} fps，{}）→ {}",
-        fmt.label(),
+        "准备录制 GIF（{} fps，{}）→ {}",
         opts.fps,
         match opts.duration {
             Some(d) => format!("{d:.1} 秒"),
@@ -810,7 +795,7 @@ fn doctor() -> Result<()> {
         writeln!(out, "工具 {tool}: {}", if ok { "可用" } else { "缺失" })?;
     }
 
-    writeln!(out, "录屏 ffmpeg: {}", record::ffmpeg_report())?;
+    writeln!(out, "GIF 录制 ffmpeg: {}", record::ffmpeg_report())?;
 
     // Output layout (best effort).
     if let Ok(o) = Command::new("kscreen-doctor").arg("-o").output() {
@@ -835,8 +820,7 @@ fn doctor() -> Result<()> {
     )?;
     writeln!(
         out,
-        "录屏配置: 格式={} 帧率={} 目录={} 热键={}",
-        cfg.record_format,
+        "GIF 录制: 帧率={} 目录={} 热键={}",
         cfg.record_fps,
         cfg.record_dir_path().display(),
         cfg.hotkey_record

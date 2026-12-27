@@ -386,10 +386,10 @@ impl App {
             "record" => self.toggle_recording(),
             "record-stop" => {
                 if crate::record::is_recording() {
-                    log::info!("stopping screen recording");
+                    log::info!("stopping GIF recording");
                     crate::record::request_stop();
                 } else {
-                    log::info!("record-stop: no active recording");
+                    log::info!("record-stop: no active GIF recording");
                 }
             }
             "reload-config" => {
@@ -454,23 +454,31 @@ impl App {
         }
     }
 
-    /// Start screen recording, or stop it when one is already running
-    /// (global shortcut / tray toggle). Never touches the capture overlay.
+    /// Start GIF recording (full workspace/monitor, or a selection from the
+    /// overlay), or stop it when one is already running (global shortcut /
+    /// tray toggle).
     fn toggle_recording(&mut self) {
         if crate::record::is_recording() {
-            log::info!("stopping screen recording");
+            log::info!("stopping GIF recording");
             crate::record::request_stop();
             return;
         }
+        self.start_gif_recording(None);
+    }
+
+    /// Start a GIF recording of the whole captured screen/workspace or of a
+    /// logical workspace region. Never touches screenshot state other than
+    /// the caller closing the overlay first.
+    pub fn start_gif_recording(&mut self, region: Option<(i32, i32, i32, i32)>) {
         let cfg = self.config.clone();
-        let format = crate::record::RecordFormat::from_config(&cfg.record_format);
         let output = cfg.next_record_path();
-        let mut opts = crate::record::RecordOptions::new(output, format);
+        let mut opts = crate::record::RecordOptions::new(output, crate::record::RecordFormat::Gif);
         opts.fps = cfg.record_fps.clamp(1, crate::record::MAX_FPS);
+        opts.region = region;
         if let Err(e) = crate::record::spawn_daemon_recording(&cfg, opts) {
             log::warn!("record: {e:#}");
             if cfg.notifications {
-                crate::notify::notify("录制失败", &format!("{e:#}"));
+                crate::notify::notify("GIF 录制失败", &format!("{e:#}"));
             }
         }
     }

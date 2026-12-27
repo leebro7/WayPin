@@ -261,7 +261,7 @@ impl Overlay {
             self.toolbar_rect = None;
             return;
         };
-        let tw = ui::toolbar_width();
+        let tw = ui::toolbar_width(true);
         let th = ui::TOOLBAR_H;
         let mut x = sx + sw - tw;
         let mut y = sy + sh + 10.0;
@@ -282,7 +282,7 @@ impl Overlay {
             y = 8.0;
         }
         self.toolbar_rect = Some((x, y, tw, th));
-        self.toolbar_hits = ui::toolbar_hits(tw);
+        self.toolbar_hits = ui::toolbar_hits(tw, true);
     }
 
     fn hit_toolbar(&self, wx: f64, wy: f64) -> Option<ui::Item> {
@@ -1175,6 +1175,11 @@ impl App {
                 }
             }
             Phase::Annotating => {
+                // Record the selected region as an animated GIF.
+                if ctrl && matches!(sym, Keysym::g | Keysym::G) {
+                    self.overlay_record_gif_selection();
+                    return;
+                }
                 // OCR the selected region (Pro-style text recognition).
                 if ctrl && matches!(sym, Keysym::o | Keysym::O) {
                     self.overlay_ocr_selection();
@@ -1339,6 +1344,7 @@ impl App {
             ui::Item::Copy => self.overlay_confirm(Confirm::Copy),
             ui::Item::Upload => self.overlay_confirm(Confirm::Upload),
             ui::Item::Redact => self.overlay_autoredact(),
+            ui::Item::RecordGif => self.overlay_record_gif_selection(),
             ui::Item::Save => {
                 if self.modifiers.shift {
                     self.overlay_confirm(Confirm::QuickSave);
@@ -1444,6 +1450,36 @@ impl App {
             .base
             .crop(x0 as i64, y0 as i64, (x1 - x0) as u32, (y1 - y0) as u32);
         self.start_redact_frame(crop, x0, y0);
+    }
+
+    /// Record the current selection as an animated GIF (Ctrl+G / toolbar GIF).
+    /// The overlay is closed first so it never appears in the captured GIF;
+    /// the recorder captures the logical workspace region from the portal
+    /// stream, cropped on the fixed FPS timeline.
+    pub fn overlay_record_gif_selection(&mut self) {
+        let Some(o) = self.overlays.as_ref() else {
+            return;
+        };
+        let Some((x, y, w, h)) = o.selection_ws_rect() else {
+            log::warn!("GIF record without selection");
+            return;
+        };
+        if crate::record::is_recording() {
+            crate::notify::notify(
+                "正在录制 GIF",
+                "已有 GIF 录制正在进行；按录制快捷键或托盘「停止录制 GIF」结束当前录制",
+            );
+            return;
+        }
+        let region = (
+            x.round() as i32,
+            y.round() as i32,
+            w.round().max(1.0) as i32,
+            h.round().max(1.0) as i32,
+        );
+        log::info!("GIF record selection region={region:?}");
+        self.close_overlay();
+        self.start_gif_recording(Some(region));
     }
 
     /// Render the current selection with annotations and deliver it.
@@ -1970,6 +2006,7 @@ impl App {
                     "copy" => ui::Item::Copy,
                     "upload" => ui::Item::Upload,
                     "redact" => ui::Item::Redact,
+                    "gif" => ui::Item::RecordGif,
                     "save" => ui::Item::Save,
                     "pin" => ui::Item::Pin,
                     "cancel" => ui::Item::Cancel,
@@ -2348,6 +2385,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                             o.fill,
                             o.doc.can_undo(),
                             o.doc.can_redo(),
+                            true,
                         );
                         ctx.restore();
                     }
@@ -2395,7 +2433,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                     "拖动框选 · C 复制颜色(HEX+RGBA) · Enter 整屏复制 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) => {
-                    "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
+                    "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
                 }
             }
         };

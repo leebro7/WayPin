@@ -193,6 +193,7 @@ pub enum Item {
     Redact,
     Save,
     Fill,
+    RecordGif,
     Cancel,
 }
 
@@ -212,7 +213,9 @@ const GAP: f64 = 10.0;
 const PAD: f64 = 8.0;
 
 /// Compute toolbar layout in local coordinates (origin = toolbar top-left).
-pub fn toolbar_hits(toolbar_w: f64) -> Vec<Hit> {
+/// `show_gif` adds the screenshot-overlay "record selection as GIF" button
+/// (pin edit toolbars omit it).
+pub fn toolbar_hits(toolbar_w: f64, show_gif: bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut x = PAD;
     let y = 5.0;
@@ -282,6 +285,16 @@ pub fn toolbar_hits(toolbar_w: f64) -> Vec<Hit> {
         });
     }
     x += sw_total + GAP;
+    if show_gif {
+        hits.push(Hit {
+            item: Item::RecordGif,
+            x,
+            y,
+            w: BTN,
+            h: BTN,
+        });
+        x += BTN;
+    }
     hits.push(Hit {
         item: Item::Pin,
         x,
@@ -326,8 +339,8 @@ pub fn toolbar_hits(toolbar_w: f64) -> Vec<Hit> {
     hits
 }
 
-pub fn toolbar_width() -> f64 {
-    let hits = toolbar_hits(0.0);
+pub fn toolbar_width(show_gif: bool) -> f64 {
+    let hits = toolbar_hits(0.0, show_gif);
     hits.last().map(|h| h.x + h.w + PAD).unwrap_or(800.0)
 }
 
@@ -349,6 +362,7 @@ pub fn draw_toolbar(
     fill: bool,
     can_undo: bool,
     can_redo: bool,
+    show_gif: bool,
 ) {
     let h = TOOLBAR_H;
     // Shadow.
@@ -366,7 +380,7 @@ pub fn draw_toolbar(
     let _ = ctx.stroke();
 
     let fill_active = fill && tool.supports_fill();
-    let hits = toolbar_hits(w);
+    let hits = toolbar_hits(w, show_gif);
     for hit in &hits {
         let is_hover = hover == Some(hit.item);
         match hit.item {
@@ -494,11 +508,18 @@ pub fn draw_toolbar(
                     draw_bubble(ctx, cx, hit.y - 6.0, &label);
                 }
             }
-            Item::Pin | Item::Copy | Item::Upload | Item::Redact | Item::Save | Item::Cancel => {
+            Item::Pin
+            | Item::Copy
+            | Item::Upload
+            | Item::Redact
+            | Item::Save
+            | Item::RecordGif
+            | Item::Cancel => {
                 if is_hover {
                     rounded_rect_path(ctx, hit.x, hit.y, hit.w, hit.h, 8.0);
                     let accent = match hit.item {
                         Item::Cancel => [0.9, 0.25, 0.22, 0.85],
+                        Item::RecordGif => [0.92, 0.30, 0.22, 0.95],
                         Item::Copy | Item::Upload | Item::Save | Item::Pin => {
                             [0.24, 0.52, 1.0, 0.9]
                         }
@@ -516,6 +537,7 @@ pub fn draw_toolbar(
                     Item::Upload => draw_upload_icon(ctx, cx, cy, fg),
                     Item::Redact => draw_redact_icon(ctx, cx, cy, fg),
                     Item::Save => draw_save_icon(ctx, cx, cy, fg),
+                    Item::RecordGif => draw_gif_icon(ctx, cx, cy, fg),
                     Item::Cancel => draw_x_icon(ctx, cx, cy, 10.0, fg),
                     _ => {}
                 }
@@ -526,6 +548,7 @@ pub fn draw_toolbar(
                         Item::Upload => "上传到图床 (Ctrl+U)",
                         Item::Redact => "自动打码敏感信息 (Ctrl+D)",
                         Item::Save => "保存到指定位置 (Ctrl+S)",
+                        Item::RecordGif => "录制选区为 GIF (Ctrl+G)",
                         Item::Cancel => "取消 (Esc)",
                         _ => "",
                     };
@@ -824,6 +847,16 @@ fn draw_save_icon(ctx: &Context, cx: f64, cy: f64, c: [f32; 4]) {
     ctx.restore();
 }
 
+/// "GIF" text glyph for the record-selection toolbar item.
+fn draw_gif_icon(ctx: &Context, cx: f64, cy: f64, c: [f32; 4]) {
+    // Small screen-frame outline behind the letters reads as "record area".
+    rounded_rect_path(ctx, cx - 12.5, cy - 8.5, 25.0, 17.0, 4.0);
+    ctx.set_source_rgba(0.92, 0.30, 0.22, 0.85);
+    ctx.set_line_width(1.5);
+    let _ = ctx.stroke();
+    draw_text_centered(ctx, "GIF", (cx - 11.0, cy - 8.0, 22.0, 16.0), 8.0, c, true);
+}
+
 pub fn draw_x_icon(ctx: &Context, cx: f64, cy: f64, r: f64, c: [f32; 4]) {
     ctx.save();
     ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
@@ -957,7 +990,7 @@ mod visual_test {
     #[test]
     fn render_toolbar_visual() {
         use cairo::{Context, ImageSurface};
-        let tw = toolbar_width();
+        let tw = toolbar_width(true);
         let mut s = ImageSurface::create(cairo::Format::ARgb32, tw as i32 + 40, 120).unwrap();
         {
             let c = Context::new(&s).unwrap();
@@ -975,6 +1008,7 @@ mod visual_test {
                 true,
                 true,
                 false,
+                true,
             );
         }
         let f = crate::frame::Frame::from_cairo(&mut s).unwrap();
@@ -989,7 +1023,7 @@ mod visual_test {
 
     #[test]
     fn toolbar_has_temp_and_wheel_slots() {
-        let hits = toolbar_hits(0.0);
+        let hits = toolbar_hits(0.0, true);
         let colors: Vec<usize> = hits
             .iter()
             .filter_map(|h| match h.item {
@@ -998,7 +1032,12 @@ mod visual_test {
             })
             .collect();
         assert_eq!(colors, (0..PALETTE_SLOTS).collect::<Vec<_>>());
-        assert!(toolbar_width() > 0.0);
+        assert!(toolbar_width(true) > 0.0);
+        assert!(hits.iter().any(|h| h.item == Item::RecordGif));
+        // Pin edit toolbars use the same layout without the GIF recorder.
+        let pin_hits = toolbar_hits(0.0, false);
+        assert!(!pin_hits.iter().any(|h| h.item == Item::RecordGif));
+        assert!(toolbar_width(true) > toolbar_width(false));
     }
 
     #[test]

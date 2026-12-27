@@ -2,11 +2,11 @@
 <component type="desktop-application">
   <id>io.github.leebro7.WayPin</id>
   <name>WayPin</name>
-  <summary>Wayland-native screenshot, annotation, pin and screen recording tool</summary>
+  <summary>Wayland-native screenshot, annotation, pin and GIF recording tool</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-All-Rights-Reserved</project_license>
   <description>
-    <p>Snipaste-like screenshot, pin, color-pick, screen recording (MP4/WebM/GIF),
+    <p>Snipaste-like screenshot, pin, color-pick, GIF screen recording,
     OCR and privacy-redaction tool for KDE Plasma 6 on Wayland. Written in Rust.</p>
   </description>
   <launchable type="desktop-id">waypin.desktop</launchable>

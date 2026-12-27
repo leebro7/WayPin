@@ -1,5 +1,5 @@
-//! Screen recording ("标准版"): XDG Desktop Portal ScreenCast -> PipeWire
-//! video stream -> ffmpeg encoder (MP4 / WebM / GIF).
+//! GIF screen recording: XDG Desktop Portal ScreenCast -> PipeWire video
+//! stream -> ffmpeg GIF encoder.
 //!
 //! The portal owns screen selection and consent (KDE shows its own share
 //! dialog and recording indicator). We only consume the PipeWire frames the
@@ -7,8 +7,8 @@
 //! logical workspace coordinates, throttle to the target frame rate and feed
 //! raw frames to an `ffmpeg` child process over stdin.
 //!
-//! Recording is deliberately independent from the screenshot overlay: it is
-//! started from its own global shortcut, the tray menu, or `waypin record`.
+//! WayPin keeps only GIF recording (overlay selection, global shortcut, tray
+//! or `waypin record`); full MP4/WebM recording lives in a separate app.
 
 use crate::config::Config;
 use crate::hotkeys::{self, PORTAL_DEST, PORTAL_PATH};
@@ -46,16 +46,12 @@ static PHASE: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordFormat {
-    Mp4,
-    WebM,
     Gif,
 }
 
 impl RecordFormat {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "mp4" | "m4v" | "mov" => Some(Self::Mp4),
-            "webm" => Some(Self::WebM),
             "gif" => Some(Self::Gif),
             _ => None,
         }
@@ -67,23 +63,11 @@ impl RecordFormat {
     }
 
     pub fn ext(self) -> &'static str {
-        match self {
-            Self::Mp4 => "mp4",
-            Self::WebM => "webm",
-            Self::Gif => "gif",
-        }
+        "gif"
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Mp4 => "MP4 (H.264)",
-            Self::WebM => "WebM (VP9)",
-            Self::Gif => "GIF",
-        }
-    }
-
-    pub fn from_config(s: &str) -> Self {
-        Self::parse(s).unwrap_or(Self::Mp4)
+        "GIF"
     }
 }
 
@@ -286,24 +270,30 @@ pub fn record_blocking(opts: &RecordOptions) -> Result<RecordSummary> {
 /// The caller gets an error immediately when a recording is already active.
 pub fn spawn_daemon_recording(cfg: &Config, opts: RecordOptions) -> Result<()> {
     if !try_begin() {
-        bail!("已有录制正在进行（按录制快捷键或托盘「停止录制」结束当前录制）");
+        bail!("已有 GIF 录制正在进行（按录制快捷键或托盘「停止录制 GIF」结束当前录制）");
     }
     let notify = cfg.notifications;
     let output = opts.output.clone();
+    let region_hint = opts
+        .region
+        .map(|(_, _, w, h)| format!("（选区 {w}×{h}）"))
+        .unwrap_or_default();
     let spawned = std::thread::Builder::new()
         .name("waypin-record".into())
         .spawn(move || {
             let _guard = ActiveGuard;
             if notify {
                 crate::notify::notify(
-                    "录制屏幕",
-                    "录制已开始；首次使用请在屏幕共享弹窗中选择要录制的屏幕并允许共享，之后会自动恢复。再按录制快捷键或托盘「停止录制」结束。",
+                    "录制 GIF",
+                    &format!(
+                        "GIF 录制已开始{region_hint}；首次使用请在屏幕共享弹窗中选择要录制的屏幕并允许共享，之后会自动恢复。再按录制快捷键或托盘「停止录制 GIF」结束。"
+                    ),
                 );
             }
             match record_impl(&opts) {
                 Ok(sum) => {
                     log::info!(
-                        "recording saved: {} ({}x{}, {} fps, {} frames, {:.2}s, {} dropped)",
+                        "GIF recording saved: {} ({}x{}, {} fps, {} frames, {:.2}s, {} dropped)",
                         sum.output.display(),
                         sum.width,
                         sum.height,
@@ -314,7 +304,7 @@ pub fn spawn_daemon_recording(cfg: &Config, opts: RecordOptions) -> Result<()> {
                     );
                     if notify {
                         crate::notify::notify(
-                            "录制完成",
+                            "GIF 录制完成",
                             &format!(
                                 "{}\n{}×{} · {} fps · {:.1} 秒 · {} 帧",
                                 sum.output.display(),
@@ -332,10 +322,10 @@ pub fn spawn_daemon_recording(cfg: &Config, opts: RecordOptions) -> Result<()> {
                     log::info!("recording cancelled: {msg}");
                     if notify {
                         if msg.contains("录制已取消") {
-                            crate::notify::notify("录制已取消", "已取消屏幕录制");
+                            crate::notify::notify("GIF 录制已取消", "已取消 GIF 录制");
                         } else {
                             log::warn!("recording failed: {msg}");
-                            crate::notify::notify("录制失败", &msg);
+                            crate::notify::notify("GIF 录制失败", &msg);
                         }
                     } else if !msg.contains("录制已取消") {
                         log::warn!("recording failed: {msg}");
@@ -371,8 +361,8 @@ fn record_impl(opts: &RecordOptions) -> Result<RecordSummary> {
                 .with_context(|| format!("创建输出目录 {}", parent.display()))?;
         }
     }
-    // Probe ffmpeg / pick an encoder before asking the user for consent.
-    let codec = pick_codec(opts.format)?;
+    // Probe ffmpeg before asking the user for consent.
+    check_ffmpeg_gif()?;
     log::info!(
         "record: requesting ScreenCast session (format={}, fps={}, output={})",
         opts.format.label(),
@@ -387,7 +377,7 @@ fn record_impl(opts: &RecordOptions) -> Result<RecordSummary> {
         bail!("录制已取消");
     }
     let (session, meta, fd) = opened?;
-    let result = capture_pipewire(fd, &meta, opts, codec);
+    let result = capture_pipewire(fd, &meta, opts);
     drop(session);
     let stats = result?;
     Ok(RecordSummary {
@@ -682,7 +672,7 @@ fn open_screencast(opts: &RecordOptions) -> Result<(ScreenCastSession, StreamMet
 /// One-line ffmpeg/encoder availability summary for `waypin doctor`.
 pub fn ffmpeg_report() -> String {
     let Ok(version) = Command::new("ffmpeg").arg("-version").output() else {
-        return "未安装 ffmpeg（录屏需要：sudo apt install ffmpeg）".into();
+        return "未安装 ffmpeg（GIF 录制需要：sudo apt install ffmpeg）".into();
     };
     if !version.status.success() {
         return "ffmpeg 无法运行".into();
@@ -698,34 +688,11 @@ pub fn ffmpeg_report() -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     let has = |name: &str| encoders.split_whitespace().any(|t| t == name);
-    let mp4 = if has("libx264") {
-        "libx264"
-    } else if has("mpeg4") {
-        "mpeg4"
-    } else {
-        "缺失"
-    };
-    let webm = if has("libvpx-vp9") {
-        "libvpx-vp9"
-    } else if has("libvpx") {
-        "libvpx"
-    } else {
-        "缺失"
-    };
-    let gif = if has("gif") { "gif" } else { "缺失" };
-    format!("{first}（MP4={mp4}，WebM={webm}，GIF={gif}）")
+    let gif = if has("gif") { "可用" } else { "缺失" };
+    format!("{first}（GIF={gif}）")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Codec {
-    X264,
-    Mpeg4,
-    Vp9,
-    Vp8,
-    Gif,
-}
-
-fn pick_codec(format: RecordFormat) -> Result<Codec> {
+fn check_ffmpeg_gif() -> Result<()> {
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-encoders"])
         .stdout(Stdio::piped())
@@ -733,27 +700,10 @@ fn pick_codec(format: RecordFormat) -> Result<Codec> {
         .output()
         .map_err(|e| anyhow!("未找到 ffmpeg，请先安装（例如 sudo apt install ffmpeg）: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let has = |name: &str| text.split_whitespace().any(|t| t == name);
-    match format {
-        RecordFormat::Mp4 => {
-            if has("libx264") {
-                Ok(Codec::X264)
-            } else if has("mpeg4") {
-                Ok(Codec::Mpeg4)
-            } else {
-                bail!("ffmpeg 缺少 MP4 视频编码器（需要 libx264 或 mpeg4）")
-            }
-        }
-        RecordFormat::WebM => {
-            if has("libvpx-vp9") {
-                Ok(Codec::Vp9)
-            } else if has("libvpx") {
-                Ok(Codec::Vp8)
-            } else {
-                bail!("ffmpeg 缺少 WebM 视频编码器（需要 libvpx-vp9 或 libvpx）")
-            }
-        }
-        RecordFormat::Gif => Ok(Codec::Gif),
+    if text.split_whitespace().any(|t| t == "gif") {
+        Ok(())
+    } else {
+        bail!("ffmpeg 缺少 GIF 编码器")
     }
 }
 
@@ -862,7 +812,7 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn spawn(opts: &RecordOptions, codec: Codec, pix: &str, crop: CropRect) -> Result<Self> {
+    fn spawn(opts: &RecordOptions, pix: &str, crop: CropRect) -> Result<Self> {
         let mut args: Vec<String> = vec![
             "-hide_banner".into(),
             "-loglevel".into(),
@@ -879,88 +829,13 @@ impl Encoder {
             "-i".into(),
             "-".into(),
             "-an".into(),
+            "-vf".into(),
+            "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a".into(),
+            "-loop".into(),
+            "0".into(),
+            opts.output.to_string_lossy().into_owned(),
         ];
-        let (out_w, out_h) = match opts.format {
-            RecordFormat::Gif => (crop.w, crop.h),
-            _ => (crop.w + (crop.w & 1), crop.h + (crop.h & 1)),
-        };
-        let pad = |args: &mut Vec<String>| {
-            if crop.w % 2 == 1 || crop.h % 2 == 1 {
-                args.extend([
-                    "-vf".into(),
-                    "pad=ceil(iw/2)*2:ceil(ih/2)*2".into(),
-                ]);
-            }
-        };
-        match (opts.format, codec) {
-            (RecordFormat::Mp4, Codec::X264) => {
-                args.extend([
-                    "-c:v".into(),
-                    "libx264".into(),
-                    "-preset".into(),
-                    "veryfast".into(),
-                    "-crf".into(),
-                    "20".into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                ]);
-                pad(&mut args);
-                args.extend(["-movflags".into(), "+faststart".into()]);
-            }
-            (RecordFormat::Mp4, _) => {
-                args.extend([
-                    "-c:v".into(),
-                    "mpeg4".into(),
-                    "-q:v".into(),
-                    "4".into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                ]);
-                pad(&mut args);
-                args.extend(["-movflags".into(), "+faststart".into()]);
-            }
-            (RecordFormat::WebM, Codec::Vp9) => {
-                args.extend([
-                    "-c:v".into(),
-                    "libvpx-vp9".into(),
-                    "-b:v".into(),
-                    "0".into(),
-                    "-crf".into(),
-                    "32".into(),
-                    "-deadline".into(),
-                    "good".into(),
-                    "-cpu-used".into(),
-                    "4".into(),
-                    "-row-mt".into(),
-                    "1".into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                ]);
-                pad(&mut args);
-            }
-            (RecordFormat::WebM, _) => {
-                args.extend([
-                    "-c:v".into(),
-                    "libvpx".into(),
-                    "-b:v".into(),
-                    "2M".into(),
-                    "-crf".into(),
-                    "30".into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                ]);
-                pad(&mut args);
-            }
-            (RecordFormat::Gif, _) => {
-                args.extend([
-                    "-vf".into(),
-                    "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a".into(),
-                    "-loop".into(),
-                    "0".into(),
-                ]);
-            }
-        }
-        args.push(opts.output.to_string_lossy().into_owned());
+        let (out_w, out_h) = (crop.w, crop.h);
         log::debug!("ffmpeg {}", args.join(" "));
         let mut child = Command::new("ffmpeg")
             .args(&args)
@@ -1012,7 +887,6 @@ impl Encoder {
 
 struct Shared {
     opts: RecordOptions,
-    codec: Codec,
     meta: StreamMeta,
     width: u32,
     height: u32,
@@ -1052,7 +926,7 @@ impl Shared {
             self.meta.position,
             self.meta.size,
         )?;
-        let enc = Encoder::spawn(&self.opts, self.codec, pix, crop)?;
+        let enc = Encoder::spawn(&self.opts, pix, crop)?;
         log::info!(
             "record: capturing {}x{} crop from {}x{} ({:?}) @ {} fps -> {}",
             crop.w,
@@ -1158,7 +1032,6 @@ fn capture_pipewire(
     fd: OwnedFd,
     meta: &StreamMeta,
     opts: &RecordOptions,
-    codec: Codec,
 ) -> Result<CaptureStats> {
     log::debug!("record: connecting PipeWire fd={} node={}", fd.as_raw_fd(), meta.node_id);
     pw::init();
@@ -1181,7 +1054,6 @@ fn capture_pipewire(
 
     let shared = Rc::new(RefCell::new(Shared {
         opts: opts.clone(),
-        codec,
         meta: meta.clone(),
         width: 0,
         height: 0,
@@ -1571,16 +1443,16 @@ mod tests {
 
     #[test]
     fn format_parsing() {
-        assert_eq!(RecordFormat::parse("MP4"), Some(RecordFormat::Mp4));
-        assert_eq!(RecordFormat::parse("webm"), Some(RecordFormat::WebM));
+        assert_eq!(RecordFormat::parse("GIF"), Some(RecordFormat::Gif));
         assert_eq!(RecordFormat::parse("gif"), Some(RecordFormat::Gif));
+        assert_eq!(RecordFormat::parse("mp4"), None);
+        assert_eq!(RecordFormat::parse("webm"), None);
         assert_eq!(RecordFormat::parse("avi"), None);
         assert_eq!(
-            RecordFormat::from_path(Path::new("/tmp/a/b.webm")),
-            Some(RecordFormat::WebM)
+            RecordFormat::from_path(Path::new("/tmp/a/b.gif")),
+            Some(RecordFormat::Gif)
         );
-        assert_eq!(RecordFormat::from_config("bogus"), RecordFormat::Mp4);
-        assert_eq!(RecordFormat::WebM.ext(), "webm");
+        assert_eq!(RecordFormat::Gif.ext(), "gif");
     }
 
     #[test]

@@ -1493,7 +1493,7 @@ impl App {
         oh: i32,
     ) -> Option<(i32, i32, i32, i32)> {
         let pin = self.pins.get(i)?;
-        let tb_w = ui::toolbar_width().ceil() as i32;
+        let tb_w = ui::toolbar_width(false).ceil() as i32;
         let tb_h = ui::TOOLBAR_H.ceil() as i32;
         let pad_x = PIN_TB_PAD_X as i32;
         let pad_top = PIN_TB_PAD_TOP as i32;
@@ -1628,7 +1628,7 @@ impl App {
     fn pin_toolbar_item_at(&self, lx: f64, ly: f64) -> Option<ui::Item> {
         let tb = self.pin_toolbar.as_ref()?;
         let tw = tb.w as f64 - 2.0 * PIN_TB_PAD_X;
-        let hits = ui::toolbar_hits(tw);
+        let hits = ui::toolbar_hits(tw, false);
         ui::toolbar_hit_at(&hits, lx - PIN_TB_PAD_X, ly - PIN_TB_PAD_TOP).map(|h| h.item)
     }
 
@@ -1749,6 +1749,7 @@ impl App {
                 self.pin_exit_edit(i);
             }
             ui::Item::Pin => self.pin_duplicate(i),
+            ui::Item::RecordGif => {}
             ui::Item::Cancel => self.pin_exit_edit(i),
         }
     }
@@ -2638,7 +2639,7 @@ fn draw_pin_toolbar(ctx: &CairoContext, tb: &PinToolbar, pin: Option<&Pin>) {
         None => (Tool::Rect, 0, ui::TEMP_DEFAULT, 4.0, false, false, false),
     };
     ui::draw_toolbar(
-        ctx, tw, tb.hover, tool, color_idx, temp_color, width, fill, can_undo, can_redo,
+        ctx, tw, tb.hover, tool, color_idx, temp_color, width, fill, can_undo, can_redo, false,
     );
     ctx.restore();
 }
@@ -3123,7 +3124,7 @@ impl App {
             }
         };
         let tw = tb.w as f64 - 2.0 * PIN_TB_PAD_X;
-        let hits = ui::toolbar_hits(tw);
+        let hits = ui::toolbar_hits(tw, false);
         let Some(hit) = hits.iter().find(|h| h.item == item) else {
             return;
         };

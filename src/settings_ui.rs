@@ -280,7 +280,7 @@ fn row_label(id: SettingId) -> &'static str {
         SettingId::HotkeyPickColor => "取色",
         SettingId::HotkeyPinClipboard => "贴图（剪贴板）",
         SettingId::HotkeyHistory => "历史记录",
-        SettingId::HotkeyRecord => "录制屏幕（开始/停止）",
+        SettingId::HotkeyRecord => "录制 GIF（开始/停止）",
         SettingId::QrOpenUrl => "识别二维码后打开链接（浏览器）",
         SettingId::QrOpenCmd => "打开链接命令（默认 xdg-open）",
     }
@@ -1916,7 +1916,7 @@ fn draw_settings(ctx: &CairoContext, ui: &SettingsUi) {
             "截图：拖动框选 · 单击选中元素/整屏 · Ctrl+O 识别选区文字 · Ctrl+Q 识别二维码 · Enter 复制",
             "贴图浏览：空格修补 · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · Ctrl+G 分组 · , / . 切 GIF 帧 · Ctrl+Space 播放",
             "贴图浏览：左/右键菜单 · 1/2 旋转 · 3/4 翻转",
-            "录制：按录制快捷键开始 / 停止；首次需在共享弹窗选择屏幕，之后自动恢复该选择",
+            "GIF 录制：快捷键开始 / 停止；overlay 内 Ctrl+G 或 GIF 按钮录选区；首次在弹窗选屏",
             "历史：方向键选择 · Enter 复制 · Ctrl+P 贴图 · R 回放 · Del 删除",
         ];
         for (i, line) in lines.iter().enumerate() {

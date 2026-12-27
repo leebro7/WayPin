@@ -88,9 +88,9 @@ impl ksni::Tray for WayPinTray {
             .into(),
             StandardItem {
                 label: if self.recording {
-                    "停止录制".into()
+                    "停止录制 GIF".into()
                 } else {
-                    "录制屏幕".into()
+                    "录制 GIF".into()
                 },
                 activate: cmd(if self.recording {
                     "record-stop"

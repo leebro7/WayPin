@@ -54,7 +54,7 @@ pub fn default_shortcuts(cfg: &Config) -> Vec<ShortcutDef> {
         },
         ShortcutDef {
             id: "record",
-            description: "录制屏幕（开始/停止）",
+            description: "录制 GIF（开始/停止）",
             preferred_trigger: trig(&cfg.hotkey_record),
             command: "record",
         },
