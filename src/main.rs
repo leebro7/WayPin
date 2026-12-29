@@ -662,12 +662,15 @@ fn install_desktop() -> Result<()> {
          Type=Application\n\
          Name=WayPin\n\
          Name[zh_CN]=WayPin 截图贴图\n\
+         GenericName=Screenshot and Pin\n\
+         GenericName[zh_CN]=截图与贴图\n\
          Comment=Wayland-native screenshot, annotation and pin tool\n\
+         Comment[zh_CN]=Wayland 原生截图、标注、贴图与 GIF 录制工具\n\
          Exec=\"{}\" capture\n\
          Icon=waypin\n\
          Terminal=false\n\
-         NoDisplay=true\n\
          Categories=Utility;\n\
+         Keywords=screenshot;snip;pin;ocr;gif;截图;贴图;取色;录屏;\n\
          StartupNotify=false\n\
          X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n\
          X-KDE-StartupNotify=false\n",

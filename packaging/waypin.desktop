@@ -2,10 +2,14 @@
 Type=Application
 Name=WayPin
 Name[zh_CN]=WayPin 截图贴图
+GenericName=Screenshot and Pin
+GenericName[zh_CN]=截图与贴图
 Comment=Wayland-native screenshot, annotation, pin and GIF recording tool
+Comment[zh_CN]=Wayland 原生截图、标注、贴图与 GIF 录制工具
 Exec=waypin capture
 Icon=waypin
 Terminal=false
 Categories=Utility;
+Keywords=screenshot;snip;pin;ocr;gif;截图;贴图;取色;录屏;
 StartupNotify=false
 X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
