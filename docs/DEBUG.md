@@ -178,5 +178,8 @@ waypin upload test.png --no-copy
 | 共享完整工作区流没有 `position` 属性（按 `(0,0)` 处理）；恢复到「共享完整工作区」后用 `--region` / overlay 选区也能裁剪 | 见上文「GIF 录制测试」 |
 | 取消录制时关闭 portal 会话可立即关掉共享弹窗，但只能在 Start 等待期间关闭；不要在 OpenPipeWireRemote 期间并发关闭（可能卡住 portal 后端） | `record.rs` `PendingSessionGuard` |
 | 强行杀掉正在录屏的客户端后，下一次 portal 调用可能卡顿 15–30 秒（等后端清理） | 尽量用 `record-stop` / `--stop` 正常停止 |
+| 贴图用鼠标拖动后出现长串残影/抖动（切换焦点才恢复）：layer-shell margin 移动在 KWin 不重绘旧区域且 surface-local 坐标异步反馈 | 贴图已改为固定全输出画布，只改画布内绘制偏移；不要再用 margin 移动贴图（见 PROTOCOLS.md） |
+| 截图后贴图消失、daemon 日志 `Protocol error: a buffer has been attached to a layer surface prior to the first layer_surface.configure event`：`hide_own_windows` 的 `attach(NULL)` 取消映射后 layer surface 回到初始状态，`restore_own_windows` 直接重挂 buffer 被 KWin 断连（systemd 拉起新进程，旧贴图全丢） | 恢复时重设 anchor/size/margin/exclusive/keyboard + 空 commit 等新 configure 再绘制；贴图/工具栏/菜单/历史/设置都要处理（见 PROTOCOLS.md 规则 1） |
+| 贴图拖动「一卡一卡」且 RSS 峰到 171MB：上一版每次 motion 都 `SlotPool::create_buffer` 新建 8MB 输出级 slot，旧 buffer 未释放时池不断扩容/remap | 改为每画布常驻双缓冲 `CanvasBuf` + 脏矩形重绘/局部 damage；压测 240 次移动 CPU 约 0.05s（见 PROTOCOLS.md「贴图：稳定全输出画布」） |
 
 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [PROTOCOLS.md](PROTOCOLS.md)

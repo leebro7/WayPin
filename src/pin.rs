@@ -11,11 +11,12 @@ use crate::overlay::TextSession;
 use crate::save;
 use crate::text::{draw_text, measure_text, rounded_rect_path};
 use crate::ui;
-use cairo::{Context as CairoContext, Filter, ImageSurface};
-use smithay_client_toolkit::compositor::Region;
+use cairo::{Context as CairoContext, Filter, Format, ImageSurface, Operator};
+use smithay_client_toolkit::compositor::{CompositorState, Region};
 use smithay_client_toolkit::reexports::client::Proxy;
-use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_surface};
+use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
+use smithay_client_toolkit::shm::slot::{Buffer, Slot, SlotPool};
 use smithay_client_toolkit::seat::pointer::{CursorIcon, PointerEvent, PointerEventKind};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
@@ -23,10 +24,102 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 
 pub const PIN_SHADOW_PAD: i32 = 12;
+/// High bit tagging `wl_callback.done` tokens used as pin frame callbacks
+/// (ordinary `wl_display.sync` tokens never have it).
+pub(crate) const PIN_FRAME_FLAG: u64 = 1 << 63;
 
-pub struct Pin {
+/// One full-output layer-shell canvas that a pin is drawn into.
+///
+/// Pin movement never changes the layer surface geometry/margin (KWin does
+/// not repaint the old region of a moved layer surface, which left long
+/// trails while dragging with a mouse). Instead each pin owns a stable
+/// output-sized transparent canvas and moving it only redraws the pin at a
+/// new offset inside the canvas buffer. Extra canvases are created lazily when
+/// a pin is dragged onto another output.
+pub struct PinCanvas {
     pub layer: LayerSurface,
     pub wl: wl_surface::WlSurface,
+    pub output: wl_output::WlOutput,
+    pub ox: i32,
+    pub oy: i32,
+    pub out_w: i32,
+    pub out_h: i32,
+    pub scale: i32,
+    pub configured: bool,
+    /// Pin rect (clipped, canvas-local logical coordinates) of the desired
+    /// canvas state; `None` when the pin is outside this canvas.
+    pub rect: Option<(i32, i32, i32, i32)>,
+    /// Persistent double buffers for this canvas (allocated on first draw).
+    pub bufs: Vec<CanvasBuf>,
+}
+
+/// One persistent SHM buffer owned by a [`PinCanvas`].
+///
+/// Buffers are reused across frames: creating a fresh output-sized SHM slot
+/// per pointer event (as the first version did) forced a new 8 MB allocation
+/// and full remap on every motion, which made dragging stutter badly.
+pub struct CanvasBuf {
+    pub slot: Slot,
+    pub buffer: Buffer,
+    /// Canvas-local regions whose pixels in this buffer no longer match the
+    /// current pin state and must be regenerated before the buffer is reused.
+    pub stale: Vec<(i32, i32, i32, i32)>,
+}
+
+/// Merge overlapping or touching rectangles; caps the list by collapsing it
+/// to the bounding box when it grows too long.
+fn merge_rects(mut list: Vec<(i32, i32, i32, i32)>) -> Vec<(i32, i32, i32, i32)> {
+    list.retain(|r| r.2 > 0 && r.3 > 0);
+    loop {
+        let mut changed = false;
+        'outer: for a in 0..list.len() {
+            for b in (a + 1)..list.len() {
+                let (p, q) = (list[a], list[b]);
+                if p.0 <= q.0 + q.2 && q.0 <= p.0 + p.2 && p.1 <= q.1 + q.3 && q.1 <= p.1 + p.3 {
+                    let x0 = p.0.min(q.0);
+                    let y0 = p.1.min(q.1);
+                    let x1 = (p.0 + p.2).max(q.0 + q.2);
+                    let y1 = (p.1 + p.3).max(q.1 + q.3);
+                    list[a] = (x0, y0, x1 - x0, y1 - y0);
+                    list.remove(b);
+                    changed = true;
+                    break 'outer;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        if list.len() > 8 {
+            let mut u = list[0];
+            for r in &list[1..] {
+                let x0 = u.0.min(r.0);
+                let y0 = u.1.min(r.1);
+                let x1 = (u.0 + u.2).max(r.0 + r.2);
+                let y1 = (u.1 + u.3).max(r.1 + r.3);
+                u = (x0, y0, x1 - x0, y1 - y0);
+            }
+            return vec![u];
+        }
+    }
+    list
+}
+
+pub(crate) fn rect_add(list: &mut Vec<(i32, i32, i32, i32)>, r: (i32, i32, i32, i32)) {
+    if r.2 <= 0 || r.3 <= 0 {
+        return;
+    }
+    list.push(r);
+    *list = merge_rects(std::mem::take(list));
+}
+
+pub struct Pin {
+    // Primary canvas (the output the pin was created on). Its geometry is
+    // fixed to the full output; `x`/`y` are the pin's workspace position.
+    pub layer: LayerSurface,
+    pub wl: wl_surface::WlSurface,
+    /// Canvases for additional outputs the pin has been dragged onto.
+    pub extra: Vec<PinCanvas>,
     pub frame: Frame,
     pub surface: ImageSurface,
     pub output: wl_output::WlOutput,
@@ -57,6 +150,13 @@ pub struct Pin {
     /// A configure event arrived while `sync_fence` was pending.
     pub resized_configured: bool,
     pub dirty: bool,
+    /// Pin rect (clipped, canvas-local logical coords) of the primary canvas.
+    pub rect: Option<(i32, i32, i32, i32)>,
+    /// Persistent double buffers for the primary canvas.
+    pub bufs: Vec<CanvasBuf>,
+    /// Pending frame-callback token used only as a retry wakeup when a redraw
+    /// had to be skipped because both buffers were still in use.
+    pub frame_token: Option<u64>,
     /// Pointer offset inside the surface while dragging.
     pub drag: Option<(f64, f64)>,
     pub last_click: Option<(std::time::Instant, f64, f64)>,
@@ -183,6 +283,23 @@ pub struct PinMenu {
 }
 
 impl Pin {
+    /// After an unmap/remap cycle the compositor has discarded our buffers,
+    /// so every canvas must be regenerated completely before it is shown.
+    pub(crate) fn mark_buffers_stale(&mut self) {
+        if self.out_w > 0 && self.out_h > 0 {
+            for b in self.bufs.iter_mut() {
+                b.stale.push((0, 0, self.out_w, self.out_h));
+            }
+        }
+        for c in self.extra.iter_mut() {
+            if c.out_w > 0 && c.out_h > 0 {
+                for b in c.bufs.iter_mut() {
+                    b.stale.push((0, 0, c.out_w, c.out_h));
+                }
+            }
+        }
+    }
+
     pub fn content_dims(&self) -> (i32, i32) {
         let rw = (self.frame.width as f64 * self.zoom).round().max(1.0) as i32;
         let rh = (self.frame.height as f64 * self.zoom).round().max(1.0) as i32;
@@ -548,9 +665,12 @@ impl App {
             Some("waypin-pin"),
             Some(&out_wl),
         );
+        // Stable full-output transparent canvas: pins move by redrawing inside
+        // this buffer, never by changing layer-shell margins (KWin leaves
+        // trails when the surface geometry moves).
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
-        layer.set_size(w as u32, h as u32);
-        layer.set_margin(py - oy, 0, 0, px - ox);
+        layer.set_size(ow.max(1) as u32, oh.max(1) as u32);
+        layer.set_margin(0, 0, 0, 0);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
         layer.commit();
@@ -558,6 +678,7 @@ impl App {
         let pin = Pin {
             layer,
             wl,
+            extra: Vec::new(),
             frame,
             surface,
             output: out_wl.clone(),
@@ -582,6 +703,9 @@ impl App {
             sync_fence: None,
             resized_configured: false,
             dirty: true,
+            rect: None,
+            bufs: Vec::new(),
+            frame_token: None,
             drag: None,
             last_click: None,
             doc: Doc::default(),
@@ -622,7 +746,7 @@ impl App {
         // Used after a pin was removed at the end; kept for external callers.
     }
 
-    fn pin_removed(&mut self, removed: usize) {
+    pub(crate) fn pin_removed(&mut self, removed: usize) {
         let mut close_menu = false;
         if let Some(m) = self.pin_menu.as_mut() {
             if m.pin_index == removed {
@@ -696,15 +820,14 @@ impl App {
 
     /// Recompute size and position for pin `i` after any geometry change.
     ///
-    /// The layer surface stays bound to the output it was created on; KWin
-    /// positions layer surfaces by their global margin relative to that output
-    /// and renders them across output boundaries, so moving a pin to another
-    /// monitor never requires recreating the surface (no flicker, no jump).
+    /// Canvas surfaces are full-output and never move; pin coordinates `x`/`y`
+    /// are workspace logical coordinates and redraws just paint the pin at a
+    /// new offset inside the stable canvas buffer. No layer-shell margin or
+    /// size is changed while dragging (KWin leaves ghost trails otherwise).
     pub fn pin_apply_geometry(&mut self, i: usize) {
         let Some(pin) = self.pins.get(i) else { return };
         let (nw, nh) = pin.desired_size();
         let (nw, nh) = (nw.max(1), nh.max(1));
-        let size_changed = pin.w != nw as u32 || pin.h != nh as u32;
         let (wx0, wy0, wsw, wsh) = self.workspace_bounds();
         let pin = &mut self.pins[i];
         pin.w = nw as u32;
@@ -719,32 +842,71 @@ impl App {
         } else {
             pin.y = wy0;
         }
-        let top = pin.y - pin.oy;
-        let left = pin.x - pin.ox;
-        let mut new_fence = None;
-        if size_changed {
-            pin.layer.set_size(pin.w, pin.h);
-            pin.layer.set_margin(top, 0, 0, left);
-            pin.layer.commit();
-            pin.configured = false;
-            self.pin_sync_seq = self.pin_sync_seq.wrapping_add(1);
-            let token = self.pin_sync_seq;
-            pin.sync_fence = Some(token);
-            pin.resized_configured = false;
-            new_fence = Some(token);
-        } else {
-            // Leave the margin change pending and attach a fresh buffer in
-            // `pin_redraw` in the same commit. A bare margin commit without a
-            // new buffer leaves stale content behind while dragging.
-            pin.layer.set_margin(top, 0, 0, left);
-        }
         pin.dirty = true;
-        if let Some(token) = new_fence {
-            self.conn.display().sync(&self.qh, token);
-            let _ = self.conn.flush();
-        }
+        self.pin_ensure_canvases(i);
         if self.pins.get(i).map(|p| p.editing).unwrap_or(false) {
             self.pin_reposition_toolbar(i);
+        }
+    }
+
+    fn pin_canvas_create(
+        &mut self,
+        out_wl: &wl_output::WlOutput,
+        ox: i32,
+        oy: i32,
+        ow: i32,
+        oh: i32,
+        scale: i32,
+    ) -> PinCanvas {
+        let wl = self.compositor.create_surface(&self.qh);
+        let layer = self.layer_shell.create_layer_surface(
+            &self.qh,
+            wl.clone(),
+            Layer::Top,
+            Some("waypin-pin"),
+            Some(out_wl),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+        layer.set_size(ow.max(1) as u32, oh.max(1) as u32);
+        layer.set_margin(0, 0, 0, 0);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        layer.commit();
+        PinCanvas {
+            layer,
+            wl,
+            output: out_wl.clone(),
+            ox,
+            oy,
+            out_w: ow,
+            out_h: oh,
+            scale,
+            configured: false,
+            rect: None,
+            bufs: Vec::new(),
+        }
+    }
+
+    /// Ensure every output overlapping pin `i` has a canvas (extra canvases
+    /// are created lazily when a pin is dragged onto another monitor).
+    fn pin_ensure_canvases(&mut self, i: usize) {
+        let Some(pin) = self.pins.get(i) else { return };
+        let (px, py, pw, ph) = (pin.x, pin.y, pin.w as i32, pin.h as i32);
+        let primary_id = pin.output.id();
+        let mut known: Vec<_> = pin.extra.iter().map(|c| c.output.id()).collect();
+        let outs = self.outputs();
+        for (out_wl, ox, oy, ow, oh, scale, _name) in outs {
+            let id = out_wl.id();
+            if id == primary_id || known.contains(&id) {
+                continue;
+            }
+            if px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy {
+                let canvas = self.pin_canvas_create(&out_wl, ox, oy, ow, oh, scale);
+                if let Some(pin) = self.pins.get_mut(i) {
+                    pin.extra.push(canvas);
+                }
+                known.push(id);
+            }
         }
     }
 
@@ -907,96 +1069,277 @@ impl App {
 
     fn pin_apply_input_region(&mut self, i: usize) {
         let Some(pin) = self.pins.get(i) else { return };
-        let wl = pin.wl.clone();
+        let rect = (pin.x, pin.y, pin.w as i32, pin.h as i32);
         let pass = pin.passthrough;
-        if pass {
-            let Ok(region) = Region::new(&self.compositor) else {
-                return;
-            };
-            wl.set_input_region(Some(region.wl_region()));
-        } else {
-            wl.set_input_region(None);
+        let mut canvases: Vec<(wl_surface::WlSurface, i32, i32, i32, i32)> =
+            vec![(pin.wl.clone(), pin.ox, pin.oy, pin.out_w, pin.out_h)];
+        for c in &pin.extra {
+            canvases.push((c.wl.clone(), c.ox, c.oy, c.out_w, c.out_h));
         }
-        wl.commit();
+        let compositor = &self.compositor;
+        for (wl, ox, oy, ow, oh) in canvases {
+            set_canvas_input_region(compositor, &wl, ox, oy, ow, oh, rect, pass);
+            wl.commit();
+        }
     }
 
     // -- protocol callbacks -----------------------------------------------
 
-    pub fn pin_configure(&mut self, i: usize, w: u32, h: u32) {
-        let Some(pin) = self.pins.get_mut(i) else {
-            return;
-        };
-        if pin.sync_fence.is_some() {
-            // This configure may still describe the pre-resize surface (an
-            // earlier event already in flight). Only a configure matching the
-            // size requested by our set_size commit counts; the sync fence
-            // guarantees that such a configure has been dispatched before it
-            // completes. Meanwhile no buffer may be attached.
-            let matches_w = w == 0 || w == pin.w;
-            let matches_h = h == 0 || h == pin.h;
-            log::debug!(
-                "pin configure {w}x{h} while fence {:?} pending, expected {}x{}, match={}",
-                pin.sync_fence,
-                pin.w,
-                pin.h,
-                matches_w && matches_h
-            );
-            if matches_w && matches_h {
-                pin.resized_configured = true;
+    /// Layer-surface configure for a pin canvas (primary or extra output).
+    /// Canvas geometry stays output-sized for ever; pin size changes never
+    /// trigger a layer-shell resize/configure round-trip any more.
+    pub fn pin_configure_canvas(&mut self, layer: &LayerSurface, w: u32, h: u32) -> bool {
+        for i in 0..self.pins.len() {
+            let (is_primary, extra_idx) = if &self.pins[i].layer == layer {
+                (true, None)
+            } else if let Some(k) = self.pins[i].extra.iter().position(|c| &c.layer == layer) {
+                (false, Some(k))
+            } else {
+                continue;
+            };
+            let pin = &mut self.pins[i];
+            if is_primary {
+                let nw = if w > 0 { w as i32 } else { pin.out_w };
+                let nh = if h > 0 { h as i32 } else { pin.out_h };
+                if nw != pin.out_w || nh != pin.out_h {
+                    pin.bufs.clear();
+                    pin.rect = None;
+                    pin.out_w = nw;
+                    pin.out_h = nh;
+                }
+                pin.configured = true;
+                log::debug!("pin {i} primary canvas configured {nw}x{nh}");
+            } else if let Some(k) = extra_idx {
+                let c = &mut pin.extra[k];
+                let nw = if w > 0 { w as i32 } else { c.out_w };
+                let nh = if h > 0 { h as i32 } else { c.out_h };
+                if nw != c.out_w || nh != c.out_h {
+                    c.bufs.clear();
+                    c.rect = None;
+                    c.out_w = nw;
+                    c.out_h = nh;
+                }
+                c.configured = true;
+                log::debug!("pin {i} extra canvas configured {nw}x{nh}");
             }
-            return;
+            pin.dirty = true;
+            return true;
         }
-        if w > 0 {
-            pin.w = w;
-        }
-        if h > 0 {
-            pin.h = h;
-        }
-        log::debug!("pin {i} configured {w}x{h}");
-        pin.configured = true;
-        pin.dirty = true;
+        false
     }
 
-    /// A `wl_display.sync` fence completed: every configure triggered by the
-    /// `set_size` commit before it has already been dispatched.
+    /// A `wl_display.sync` fence completed (kept for callbacks; pin resizing
+    /// no longer uses layer-shell size changes).
     pub fn pin_sync_done(&mut self, token: u64) {
-        let Some(i) = self.pins.iter().position(|p| p.sync_fence == Some(token)) else {
-            log::debug!("pin sync fence {token} done (no matching pin)");
-            return;
-        };
-        let pin = &mut self.pins[i];
-        log::debug!(
-            "pin {i} sync fence {token} done, resized_configured={}",
-            pin.resized_configured
-        );
-        pin.sync_fence = None;
-        if pin.resized_configured {
-            pin.resized_configured = false;
-            pin.configured = true;
-            pin.dirty = true;
-            log::debug!("pin {i} resize configure accepted after sync fence {token}");
+        log::debug!("pin sync fence {token} done (unused)");
+    }
+
+    /// A `wl_callback.done` arrived: route pin frame-callback tokens and
+    /// legacy `wl_display.sync` tokens to their handlers.
+    pub fn pin_callback_done(&mut self, token: u64) {
+        if token & PIN_FRAME_FLAG != 0 {
+            self.pin_frame_done(token);
+        } else {
+            self.pin_sync_done(token);
+        }
+    }
+
+    fn pin_frame_done(&mut self, token: u64) {
+        for i in 0..self.pins.len() {
+            if self.pins[i].frame_token == Some(token) {
+                self.pins[i].frame_token = None;
+                self.pins[i].dirty = true;
+                log::debug!("pin {i} frame callback {token:#x} done, retrying redraw");
+                return;
+            }
         }
     }
 
     pub fn pin_redraw(&mut self, i: usize) {
-        let Some(pin) = self.pins.get_mut(i) else {
-            return;
-        };
-        if !pin.configured || pin.w == 0 || pin.h == 0 {
+        if i >= self.pins.len() {
             return;
         }
-        pin.dirty = false;
-        let pin = &self.pins[i];
-        let scale = pin.scale.max(1) as u32;
-        let bw = pin.w * scale;
-        let bh = pin.h * scale;
-        let wl = pin.wl.clone();
-        paint_buffer(&mut self.pool, &wl, bw, bh, |ctx| {
-            draw_pin(ctx, pin, scale);
-        });
-        // Match the scaled backing buffer with wl_surface buffer scale.
-        wl.set_buffer_scale(scale as i32);
-        wl.commit();
+        if self.pins[i].w == 0 || self.pins[i].h == 0 {
+            return;
+        }
+        // Move the pin out temporarily so drawing can borrow `&pin` while the
+        // SHM pool and compositor state are borrowed mutably from `self`.
+        let mut pin = self.pins.remove(i);
+
+        let (pin_x, pin_y, pin_w, pin_h) = (pin.x, pin.y, pin.w as i32, pin.h as i32);
+        let canvas_rect = move |ox: i32, oy: i32, ow: i32, oh: i32| -> Option<(i32, i32, i32, i32)> {
+            let x0 = (pin_x - ox).max(0);
+            let y0 = (pin_y - oy).max(0);
+            let x1 = (pin_x - ox + pin_w).min(ow);
+            let y1 = (pin_y - oy + pin_h).min(oh);
+            if x1 > x0 && y1 > y0 {
+                Some((x0, y0, x1 - x0, y1 - y0))
+            } else {
+                None
+            }
+        };
+
+        struct Target {
+            extra: Option<usize>,
+            wl: wl_surface::WlSurface,
+            ox: i32,
+            oy: i32,
+            out_w: i32,
+            out_h: i32,
+            scale: i32,
+            old_rect: Option<(i32, i32, i32, i32)>,
+            new_rect: Option<(i32, i32, i32, i32)>,
+            bufs: Vec<CanvasBuf>,
+        }
+        let mut targets: Vec<Target> = Vec::new();
+        if pin.configured && pin.out_w > 0 && pin.out_h > 0 {
+            let (ox, oy, ow, oh) = (pin.ox, pin.oy, pin.out_w, pin.out_h);
+            targets.push(Target {
+                extra: None,
+                wl: pin.wl.clone(),
+                ox,
+                oy,
+                out_w: ow,
+                out_h: oh,
+                scale: pin.scale,
+                old_rect: pin.rect,
+                new_rect: canvas_rect(ox, oy, ow, oh),
+                bufs: std::mem::take(&mut pin.bufs),
+            });
+        }
+        for (k, c) in pin.extra.iter_mut().enumerate() {
+            if c.configured && c.out_w > 0 && c.out_h > 0 {
+                targets.push(Target {
+                    extra: Some(k),
+                    wl: c.wl.clone(),
+                    ox: c.ox,
+                    oy: c.oy,
+                    out_w: c.out_w,
+                    out_h: c.out_h,
+                    scale: c.scale,
+                    old_rect: c.rect,
+                    new_rect: canvas_rect(c.ox, c.oy, c.out_w, c.out_h),
+                    bufs: std::mem::take(&mut c.bufs),
+                });
+            }
+        }
+        if targets.is_empty() {
+            self.pins.insert(i, pin);
+            return;
+        }
+
+        let compositor = &self.compositor;
+        let pool = &mut self.pool;
+        let mut all_done = true;
+
+        for t in &mut targets {
+            let (cw, ch) = (t.out_w, t.out_h);
+            let scale = t.scale.max(1) as u32;
+            let bw = cw as u32 * scale;
+            let bh = ch as u32 * scale;
+
+            // Changed regions: clear the old pin spot when it moved, and
+            // redraw the current pin rect (also covers in-place content
+            // changes such as zoom, rotation, GIF frames and annotations).
+            let mut delta: Vec<(i32, i32, i32, i32)> = Vec::new();
+            if let Some(r) = t.old_rect {
+                if Some(r) != t.new_rect {
+                    delta.push(r);
+                }
+            }
+            if let Some(r) = t.new_rect {
+                rect_add(&mut delta, r);
+            }
+
+            // Allocate the two persistent buffers lazily on first draw.
+            if t.bufs.is_empty() {
+                let len = bw as usize * bh as usize * 4;
+                let stride = (bw * 4) as i32;
+                for _ in 0..2 {
+                    let Ok(slot) = pool.new_slot(len) else { break };
+                    let Ok(buffer) = pool.create_buffer_in(
+                        &slot,
+                        bw as i32,
+                        bh as i32,
+                        stride,
+                        wl_shm::Format::Argb8888,
+                    ) else {
+                        break;
+                    };
+                    t.bufs.push(CanvasBuf {
+                        slot,
+                        buffer,
+                        stale: vec![(0, 0, cw, ch)],
+                    });
+                }
+            }
+            if t.bufs.is_empty() {
+                all_done = false;
+                continue;
+            }
+            for b in t.bufs.iter_mut() {
+                for r in &delta {
+                    rect_add(&mut b.stale, *r);
+                }
+            }
+            // Only draw into a buffer the compositor has already released.
+            let Some(idx) = t.bufs.iter().position(|b| !b.slot.has_active_buffers()) else {
+                all_done = false;
+                continue;
+            };
+            let buf = &mut t.bufs[idx];
+            buf.stale = merge_rects(std::mem::take(&mut buf.stale));
+            if buf.stale.is_empty() {
+                continue;
+            }
+            if !sync_canvas_buf(
+                buf,
+                pool,
+                compositor,
+                &pin,
+                &t.wl,
+                t.ox,
+                t.oy,
+                cw,
+                ch,
+                scale,
+                t.new_rect,
+            ) {
+                all_done = false;
+            }
+        }
+
+        // Restore per-canvas buffer sets and desired rects.
+        for t in &mut targets {
+            match t.extra {
+                None => {
+                    pin.bufs = std::mem::take(&mut t.bufs);
+                    pin.rect = t.new_rect;
+                }
+                Some(k) => {
+                    if let Some(c) = pin.extra.get_mut(k) {
+                        c.bufs = std::mem::take(&mut t.bufs);
+                        c.rect = t.new_rect;
+                    }
+                }
+            }
+        }
+
+        let primary_wl = pin.wl.clone();
+        if all_done {
+            pin.dirty = false;
+            pin.frame_token = None;
+        } else {
+            pin.dirty = true;
+            if pin.frame_token.is_none() && pin.configured && !self.own_hidden {
+                self.pin_sync_seq = self.pin_sync_seq.wrapping_add(1) & !PIN_FRAME_FLAG;
+                let token = PIN_FRAME_FLAG | self.pin_sync_seq;
+                pin.frame_token = Some(token);
+                primary_wl.frame(&self.qh, token);
+            }
+        }
+        self.pins.insert(i, pin);
+        let _ = self.conn.flush();
     }
 
     pub fn pin_pointer(&mut self, i: usize, event: &PointerEvent) {
@@ -1004,14 +1347,18 @@ impl App {
         let editing = pin.editing;
         let drag = pin.drag;
         let (px, py) = (pin.x as f64, pin.y as f64);
+        // Pointer coordinates are relative to the full-output canvas surface,
+        // i.e. relative to this output's origin, and never shift while a pin
+        // moves (the surface itself is stationary).
+        let (ox, oy) = pin_canvas_origin(pin, &event.surface).unwrap_or((pin.ox, pin.oy));
         let (lx, ly) = (event.position.0, event.position.1);
+        let wx = ox as f64 + lx;
+        let wy = oy as f64 + ly;
         let (fx, fy) = if editing {
-            pin.local_to_frame(lx, ly)
+            pin.local_to_frame(wx - px, wy - py)
         } else {
             (0.0, 0.0)
         };
-        let wx = px + lx;
-        let wy = py + ly;
 
         match event.kind {
             PointerEventKind::Enter { .. } => {
@@ -1069,7 +1416,7 @@ impl App {
                         return;
                     }
                     if let Some(pin) = self.pins.get_mut(i) {
-                        pin.drag = Some((lx, ly));
+                        pin.drag = Some((wx - px, wy - py));
                         pin.last_click = Some((now, wx, wy));
                     }
                     if let Some(p) = self.themed_pointer.as_ref() {
@@ -1795,6 +2142,12 @@ impl App {
         self.ensure_text_input();
         let Some(pin) = self.pins.get(i) else { return };
         let (lx, ly) = pin.frame_to_local(ix, iy);
+        // IME cursor_rectangle is relative to the keyboard-focused surface,
+        // which is now the full-output canvas rather than the old pin-sized
+        // surface. Pick the canvas containing the text cursor.
+        let (ox, oy) = pin_canvas_at(pin, pin.x as f64 + lx, pin.y as f64 + ly);
+        let cx = lx + (pin.x - ox) as f64;
+        let cy = ly + (pin.y - oy) as f64;
         let fs = pin.text_font_size();
         if let Some(ti) = self.text_input.as_ref() {
             use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
@@ -1802,8 +2155,8 @@ impl App {
             };
             ti.enable();
             ti.set_cursor_rectangle(
-                lx.round() as i32,
-                ly.round() as i32,
+                cx.round() as i32,
+                cy.round() as i32,
                 (fs * 0.6).max(2.0) as i32,
                 fs.ceil() as i32,
             );
@@ -2516,6 +2869,158 @@ impl App {
 // Rendering
 // ---------------------------------------------------------------------------
 
+/// Canvas origin for a workspace point (primary canvas if none contains it).
+fn pin_canvas_at(pin: &Pin, wx: f64, wy: f64) -> (i32, i32) {
+    if pin.ox as f64 <= wx
+        && wx < (pin.ox + pin.out_w) as f64
+        && pin.oy as f64 <= wy
+        && wy < (pin.oy + pin.out_h) as f64
+    {
+        return (pin.ox, pin.oy);
+    }
+    for c in &pin.extra {
+        if c.ox as f64 <= wx
+            && wx < (c.ox + c.out_w) as f64
+            && c.oy as f64 <= wy
+            && wy < (c.oy + c.out_h) as f64
+        {
+            return (c.ox, c.oy);
+        }
+    }
+    (pin.ox, pin.oy)
+}
+
+fn pin_canvas_origin(pin: &Pin, surface: &wl_surface::WlSurface) -> Option<(i32, i32)> {
+    if pin.wl.id() == surface.id() {
+        return Some((pin.ox, pin.oy));
+    }
+    pin.extra
+        .iter()
+        .find(|c| c.wl.id() == surface.id())
+        .map(|c| (c.ox, c.oy))
+}
+
+fn set_canvas_input_region(
+    compositor: &smithay_client_toolkit::compositor::CompositorState,
+    wl: &wl_surface::WlSurface,
+    ox: i32,
+    oy: i32,
+    ow: i32,
+    oh: i32,
+    rect: (i32, i32, i32, i32),
+    passthrough: bool,
+) {
+    let Ok(region) = Region::new(compositor) else {
+        return;
+    };
+    if !passthrough {
+        let (px, py, pw, ph) = rect;
+        let x0 = px.max(ox);
+        let y0 = py.max(oy);
+        let x1 = (px + pw).min(ox + ow);
+        let y1 = (py + ph).min(oy + oh);
+        if x1 > x0 && y1 > y0 {
+            region.add(x0 - ox, y0 - oy, x1 - x0, y1 - y0);
+        }
+    }
+    wl.set_input_region(Some(region.wl_region()));
+}
+
+/// Regenerate a persistent canvas buffer's stale regions from the current
+/// pin state and attach/commit it. Returns `false` when the buffer could not
+/// be synced yet (e.g. it became active) so the caller retries.
+#[allow(clippy::too_many_arguments)]
+fn sync_canvas_buf(
+    buf: &mut CanvasBuf,
+    pool: &mut SlotPool,
+    compositor: &CompositorState,
+    pin: &Pin,
+    wl: &wl_surface::WlSurface,
+    ox: i32,
+    oy: i32,
+    out_w: i32,
+    out_h: i32,
+    scale: u32,
+    new_rect: Option<(i32, i32, i32, i32)>,
+) -> bool {
+    let bw = out_w as u32 * scale;
+    let bh = out_h as u32 * scale;
+    let stride = (bw * 4) as usize;
+    let rects = std::mem::take(&mut buf.stale);
+    let synced = {
+        let Some(mem) = pool.canvas(&buf.buffer) else {
+            buf.stale = rects;
+            return false;
+        };
+        let need = stride * bh as usize;
+        if mem.len() < need {
+            buf.stale = rects;
+            return false;
+        }
+        let mem = &mut mem[..need];
+        let px = pin.x - ox;
+        let py = pin.y - oy;
+        for r in &rects {
+            let rw = r.2 as u32 * scale;
+            let rh = r.3 as u32 * scale;
+            let Ok(mut surf) = ImageSurface::create(Format::ARgb32, rw as i32, rh as i32) else {
+                continue;
+            };
+            {
+                let Ok(ctx) = CairoContext::new(&surf) else {
+                    continue;
+                };
+                let _ = ctx.set_operator(Operator::Clear);
+                let _ = ctx.paint();
+                let _ = ctx.set_operator(Operator::Over);
+                if new_rect.is_some() {
+                    ctx.translate(
+                        (px - r.0) as f64 * scale as f64,
+                        (py - r.1) as f64 * scale as f64,
+                    );
+                    draw_pin(&ctx, pin, scale);
+                }
+            }
+            surf.flush();
+            let src_stride = surf.stride() as usize;
+            if let Ok(data) = surf.data() {
+                let row_bytes = rw as usize * 4;
+                let x_off = r.0 as usize * scale as usize * 4;
+                let y_off = r.1 as usize * scale as usize;
+                for row in 0..rh as usize {
+                    let s = row * src_stride;
+                    let d = (y_off + row) * stride + x_off;
+                    mem[d..d + row_bytes].copy_from_slice(&data[s..s + row_bytes]);
+                }
+            }
+        }
+        true
+    };
+    if !synced {
+        buf.stale = rects;
+        return false;
+    }
+    for r in &rects {
+        let s = scale as i32;
+        wl.damage_buffer(r.0 * s, r.1 * s, r.2 * s, r.3 * s);
+    }
+    if let Ok(region) = Region::new(compositor) {
+        if !pin.passthrough {
+            if let Some(r) = new_rect {
+                region.add(r.0, r.1, r.2, r.3);
+            }
+        }
+        wl.set_input_region(Some(region.wl_region()));
+    }
+    wl.set_buffer_scale(scale as i32);
+    if buf.buffer.attach_to(wl).is_err() {
+        buf.stale = rects;
+        return false;
+    }
+    wl.commit();
+    true
+}
+
 fn draw_pin(ctx: &CairoContext, pin: &Pin, out_scale: u32) {
     ctx.save();
     ctx.scale(out_scale as f64, out_scale as f64);
@@ -2967,8 +3472,19 @@ impl App {
 
     fn debug_pin_pointer(&mut self, i: usize, action: &str, wx: f64, wy: f64) {
         let Some(pin) = self.pins.get(i) else { return };
-        let pos = (wx - pin.x as f64, wy - pin.y as f64);
-        let wl = pin.wl.clone();
+        // Canvas surfaces are full-output and stationary: workspace -> canvas-local.
+        let mut origin = (pin.ox, pin.oy);
+        let mut wl = pin.wl.clone();
+        for c in &pin.extra {
+            if wx >= c.ox as f64 && wx < (c.ox + c.out_w) as f64
+                && wy >= c.oy as f64 && wy < (c.oy + c.out_h) as f64
+            {
+                origin = (c.ox, c.oy);
+                wl = c.wl.clone();
+                break;
+            }
+        }
+        let pos = (wx - origin.0 as f64, wy - origin.1 as f64);
         let kind = match action {
             "move" => PointerEventKind::Motion { time: 0 },
             "press" => PointerEventKind::Press {

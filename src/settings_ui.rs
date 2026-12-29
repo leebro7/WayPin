@@ -754,6 +754,7 @@ impl App {
         }
         ui.configured = true;
         ui.dirty = true;
+        log::debug!("settings configured {w}x{h}");
     }
 
     pub fn settings_redraw(&mut self) {

@@ -40,7 +40,8 @@ use smithay_client_toolkit::shell::xdg::{
     XdgShell,
 };
 use smithay_client_toolkit::shell::wlr_layer::{
-    LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+    Anchor, KeyboardInteractivity, LayerShell, LayerShellHandler, LayerSurface,
+    LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
@@ -244,7 +245,10 @@ impl App {
         }
         let gif = self.gif_tick(elapsed);
         let hist = self.history_tick(elapsed);
-        if gif || hist {
+        // Retry wakeup for pins whose redraw was skipped while both SHM
+        // buffers were still held by the compositor.
+        let pins_pending = self.pins.iter().any(|p| p.dirty && p.frame_token.is_none());
+        if gif || hist || pins_pending {
             self.flush_dirty();
         }
     }
@@ -297,29 +301,44 @@ impl App {
             return;
         }
         self.own_hidden = true;
+        // Attaching a null buffer unmaps a layer surface; per wlr-layer-shell
+        // it then returns to its post-creation state and needs a fresh
+        // configure before another buffer may be attached (KWin enforces
+        // this with a protocol error).
         for pin in self.pins.iter_mut() {
             pin.wl.attach(None, 0, 0);
             pin.wl.commit();
+            pin.configured = false;
+            for c in pin.extra.iter_mut() {
+                c.wl.attach(None, 0, 0);
+                c.wl.commit();
+                c.configured = false;
+            }
             pin.dirty = false;
+            pin.frame_token = None;
         }
         if let Some(tb) = self.pin_toolbar.as_mut() {
             tb.wl.attach(None, 0, 0);
             tb.wl.commit();
+            tb.configured = false;
             tb.dirty = false;
         }
         if let Some(menu) = self.pin_menu.as_mut() {
             menu.wl.attach(None, 0, 0);
             menu.wl.commit();
+            menu.configured = false;
             menu.dirty = false;
         }
         if let Some(ui) = self.history_ui.as_mut() {
             ui.wl.attach(None, 0, 0);
             ui.wl.commit();
+            ui.configured = false;
             ui.dirty = false;
         }
         if let Some(ui) = self.settings_ui.as_mut() {
             ui.wl.attach(None, 0, 0);
             ui.wl.commit();
+            ui.configured = false;
             ui.dirty = false;
         }
         // Flush the detach requests and roundtrip so the compositor has
@@ -337,20 +356,88 @@ impl App {
             return;
         }
         self.own_hidden = false;
+        // Re-map every surface that was unmapped during the capture. Layer
+        // surfaces reset to their post-creation state on unmap, so re-apply
+        // geometry and issue a commit without a buffer; the compositor
+        // answers with a configure event, after which the regular redraw
+        // pass attaches the first buffer again.
+        let mut wl_to_remap: Vec<wl_surface::WlSurface> = Vec::new();
         for pin in self.pins.iter_mut() {
+            pin.configured = false;
+            pin.layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            pin.layer
+                .set_size(pin.out_w.max(1) as u32, pin.out_h.max(1) as u32);
+            pin.layer.set_margin(0, 0, 0, 0);
+            pin.layer.set_exclusive_zone(-1);
+            pin.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+            pin.wl.commit();
+            for c in pin.extra.iter_mut() {
+                c.configured = false;
+                c.layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                c.layer
+                    .set_size(c.out_w.max(1) as u32, c.out_h.max(1) as u32);
+                c.layer.set_margin(0, 0, 0, 0);
+                c.layer.set_exclusive_zone(-1);
+                c.layer
+                    .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                c.wl.commit();
+            }
+            pin.mark_buffers_stale();
             pin.dirty = true;
+            pin.frame_token = None;
         }
         if let Some(tb) = self.pin_toolbar.as_mut() {
+            tb.configured = false;
+            tb.layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            tb.layer.set_size(tb.w.max(1), tb.h.max(1));
+            tb.layer.set_margin(tb.y - tb.oy, 0, 0, tb.x - tb.ox);
+            tb.layer.set_exclusive_zone(-1);
+            tb.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            wl_to_remap.push(tb.wl.clone());
             tb.dirty = true;
         }
         if let Some(menu) = self.pin_menu.as_mut() {
+            menu.configured = false;
+            menu.layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            menu.layer.set_size(menu.w.max(1), menu.h.max(1));
+            menu.layer
+                .set_margin(menu.y - menu.oy, 0, 0, menu.x - menu.ox);
+            menu.layer.set_exclusive_zone(-1);
+            menu.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+            wl_to_remap.push(menu.wl.clone());
             menu.dirty = true;
         }
         if let Some(ui) = self.history_ui.as_mut() {
+            ui.configured = false;
+            ui.layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            ui.layer.set_size(ui.w.max(1), ui.h.max(1));
+            ui.layer
+                .set_margin(ui.y - ui.oy, 0, 0, ui.x - ui.ox);
+            ui.layer.set_exclusive_zone(-1);
+            ui.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            wl_to_remap.push(ui.wl.clone());
             ui.dirty = true;
         }
         if let Some(ui) = self.settings_ui.as_mut() {
+            ui.configured = false;
+            if let Some(layer) = ui.layer.as_ref() {
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                layer.set_size(ui.w.max(1), ui.h.max(1));
+                layer.set_margin(ui.y - ui.oy, 0, 0, ui.x - ui.ox);
+                layer.set_exclusive_zone(-1);
+                layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            }
+            // Layer surfaces and xdg toplevels both need an empty commit to
+            // request a new configure after unmapping.
+            wl_to_remap.push(ui.wl.clone());
             ui.dirty = true;
+        }
+        for wl in wl_to_remap {
+            wl.commit();
         }
     }
 
@@ -1301,7 +1388,9 @@ impl PointerHandler for App {
                 self.overlay_pointer(idx, event);
                 continue;
             }
-            if let Some(idx) = self.pins.iter().position(|p| p.wl.id() == surface.id()) {
+            if let Some(idx) = self.pins.iter().position(|p| {
+                p.wl.id() == surface.id() || p.extra.iter().any(|c| c.wl.id() == surface.id())
+            }) {
                 self.pin_pointer(idx, event);
                 continue;
             }
@@ -1352,12 +1441,16 @@ impl LayerShellHandler for App {
                 o.mark_all();
             }
         }
-        if self.pins.iter().any(|p| &p.layer == layer) {
+        if let Some(i) = self.pins.iter().position(|p| &p.layer == layer) {
             // Compositor closed the surface (output unplugged / session lock).
-            if let Some(i) = self.pins.iter().position(|p| &p.layer == layer) {
-                self.pins.remove(i);
-                self.reindex_pins();
-            }
+            self.pins.remove(i);
+            self.pin_removed(i);
+        } else if let Some(pin) = self
+            .pins
+            .iter_mut()
+            .find(|p| p.extra.iter().any(|c| &c.layer == layer))
+        {
+            pin.extra.retain(|c| &c.layer != layer);
         }
         if self
             .pin_menu
@@ -1423,8 +1516,7 @@ impl LayerShellHandler for App {
             self.overlay_configure(layer, w, h);
             return;
         }
-        if let Some(i) = self.pins.iter().position(|p| &p.layer == layer) {
-            self.pin_configure(i, w, h);
+        if self.pin_configure_canvas(layer, w, h) {
             return;
         }
         if self
@@ -1515,7 +1607,7 @@ impl Dispatch<wl_callback::WlCallback, u64> for App {
         _qh: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
-            state.pin_sync_done(*token);
+            state.pin_callback_done(*token);
         }
     }
 }
@@ -1555,7 +1647,9 @@ impl App {
                 return Focus::Overlay;
             }
         }
-        if let Some(i) = self.pins.iter().position(|p| p.wl.id() == surface.id()) {
+        if let Some(i) = self.pins.iter().position(|p| {
+            p.wl.id() == surface.id() || p.extra.iter().any(|c| c.wl.id() == surface.id())
+        }) {
             return Focus::Pin(i);
         }
         if self

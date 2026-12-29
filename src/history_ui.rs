@@ -209,6 +209,7 @@ impl App {
         }
         ui.configured = true;
         ui.dirty = true;
+        log::debug!("history configured {w}x{h}");
     }
 
     pub fn history_redraw(&mut self) {

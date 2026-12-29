@@ -18,21 +18,23 @@ WayPin 直接使用 Wayland 核心协议与以下扩展，全部通过
 
 ## layer-shell 使用规则
 
-1. **首次 configure 前不得 attach buffer**，否则 KWin 直接断开连接（`Protocol error 0`）。
+1. **首次 configure 前不得 attach buffer**，否则 KWin 直接断开连接（`Protocol error 0`）。同理，`attach(NULL)` 取消映射（截图前隐藏贴图）后 layer surface 回到刚创建的状态：恢复时必须重新下发 `set_anchor`/`set_size`/`set_margin`/`set_exclusive_zone`/`set_keyboard_interactivity` 并 commit 一个**无 buffer** 的空帧，等新的 configure 到达后才能再 attach buffer；否则 KWin 再次以同一协议错误断开（表现为「截图后贴图全没了、daemon 重启」）。
 2. 窗口尺寸：设 anchor 后用 `set_size`（TOP|LEFT anchor 时 size 即内容尺寸）；不设 anchor 的 overlay 铺满整个 output。
 3. `set_exclusive_zone(-1)` 表示不参与 exclusive zone 计算（overlay 不能被面板挤压）。
-4. **不要用 margin 移动 layer 窗口**：KWin 不会重绘旧位置区域，肉眼可见残影。需要可移动窗口请用 xdg-shell（见下文「设置窗口」）。
+4. **不要用 margin 移动 layer 窗口**：KWin 不会重绘旧位置区域，肉眼可见残影，且 surface-local 指针坐标随移动异步变化会导致拖动抖动/棘轮。可移动窗口用 xdg-shell（设置窗口，见下文）或稳定全输出画布（贴图，见下文）。
 
-## 贴图尺寸竞态栅栏（`pin.rs`）
+## 贴图：稳定全输出画布（`pin.rs`）
 
-layer-shell 窗口 resize 时，`set_size` → commit → configure 是异步的。若在收到 configure 前就 attach 新尺寸缓冲，会触发协议错误。WayPin 的方案：
+早期贴图是 pin 大小的 layer surface，靠 `set_margin` 移动、`set_size` 缩放；KWin 上用鼠标拖动会一路留下残影（旧位置不重绘），且 surface-local 指针坐标在 margin 改变后异步变化，基于它的拖动反馈会抖动/棘轮。现已改为：
 
-```
-set_size(w, h) → wl_display.sync fence (callback token 存入 pin.sync_fence)
-              → 收到 callback 后才允许 attach 新尺寸 buffer
-```
-
-同一时间可能有多个未决 fence，只有最新 token 触发后才清除 `resized_configured` 标记。
+- 每个贴图在所在输出上拥有一个 **全输出、固定几何** 的透明 layer-surface 画布：`anchor=TOP|LEFT`、`set_size(输出逻辑尺寸)`、`margin` 固定为 0、`exclusive_zone=-1`、`keyboard_interactivity=OnDemand`。拖到别的输出时按需创建额外输出画布（`PinCanvas`，存于 `pin.extra`）。
+- 贴图位置 `x/y` 是逻辑工作区坐标；移动/缩放/旋转只改变画布缓冲区里 `draw_pin` 的偏移与尺寸，**从不改 layer margin/size**，无残影。
+- 每个画布常驻 **两块复用 SHM buffer**（`CanvasBuf`，首次绘制时分配），按 `slot.has_active_buffers()` 选合成器已释放的一块；不再每个指针事件 `create_buffer`（旧实现每次分配 1080×1920×4≈8.3MB 新 slot，合成器未释放时 `SlotPool` 不断扩容/重映射，拖动卡顿且峰值到 171MB）。
+- 重绘只处理**脏矩形**：每画布记录当前贴图裁剪矩形 `rect`，移动时取「旧矩形 ∪ 新矩形」，内容变化（缩放/旋转/GIF/标注）取当前矩形；只在该矩形内 cairo 绘制、拷入 buffer、`damage_buffer` 对应区域。未画到的缓冲区块由脏区重生成逻辑（`stale` 列表）保证两块 buffer 始终与当前贴图状态一致；两块都被占用时跳过本帧，用 `wl_surface.frame` 回调 / 80ms 定时器作为重试唤醒（不阻塞指针事件）。
+- 指针事件坐标相对固定画布（= 输出内坐标）：`wx = canvas.ox + lx`；拖动按按下时记录的偏移 `drag = (wx - pin.x, wy - pin.y)` 求目标位置，不再依赖 surface 移动后的 surface-local 反馈，不会抖动/漂移。
+- 交互区域用 `wl_surface.set_input_region` 裁到当前贴图矩形与画布的交集（passthrough 时为空区域），随每次重绘提交；画布其余透明区域点击穿透。多个贴图的重叠命中仍由各画布输入区域决定。
+- 贴图尺寸变化不再触发 layer `set_size` / configure 竞态（旧的 `sync_fence` 字段与 `pin_sync_done` 保留为空操作）；IME 的 `set_cursor_rectangle` 使用相对所属画布原点的坐标（`pin.x - canvas.ox` 偏移）。
+- 截图前 `hide_own_windows` 把贴图画布 `attach(NULL)` 取消映射，恢复时 `restore_own_windows` 重新下发 layer 状态 + 空 commit 等 configure，并把各 buffer 的 `stale` 标为整块输出（取消映射会丢弃合成器侧缓冲内容）；`pin_configure_canvas` 只在尺寸真正变化时清空缓冲池。
 
 ## 设置窗口：layer-shell → xdg-shell 的迁移（教训）
 

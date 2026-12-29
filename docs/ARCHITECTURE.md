@@ -87,9 +87,9 @@ flowchart TB
 | 模块 | 行数 | 职责 |
 |---|---|---|
 | `main.rs` | 829 | CLI 子命令表、入口分发、`waypin record`（GIF）命令行 |
-| `app.rs` | 1695 | 全局状态、Wayland 协议 handler、事件循环、三组 channel、后台线程编排、GIF 录制开关 |
+| `app.rs` | 1789 | 全局状态、Wayland 协议 handler、事件循环、三组 channel、后台线程编排、GIF 录制开关 |
 | `overlay.rs` | 2628 | 截图 overlay：框选、工具栏、标注会话、取色模式、`Ctrl+G` 选区 GIF 录制 |
-| `pin.rs` | 3147 | 贴图：独立小窗、缩放/旋转/翻转、再编辑、尺寸竞态栅栏 |
+| `pin.rs` | 3663 | 贴图：稳定全输出画布（无 margin 移动，常驻双缓冲 + 脏矩形重绘）、缩放/旋转/翻转、再编辑、输入区域裁剪 |
 | `history.rs` / `history_ui.rs` | 1000 | 历史 PNG + JSON 索引；历史浏览面板 |
 | `settings_ui.rs` | 2085 | WaySetting 偏好窗口（常规/截图/上传/快捷键 4 个 Tab，5 个全局热键） |
 | `ui.rs` | 1103 | 自绘 UI 原语：工具栏、按钮、图标（cairo 绘制，无控件库；含 GIF 录制按钮） |
@@ -120,9 +120,11 @@ flowchart TB
 
 打码 worker 产出的矩形以 `redact-apply {json}` 字符串形式进入命令 channel，由 `App::apply_redact` 在 UI 线程转成 `annotate::Shape`（`Tool::Rect, fill=true, 近黑纯色`）push 进 overlay 的 `Doc` —— 复用已有标注渲染/撤销/导出管线，不新增渲染路径。
 
-### 3. 贴图尺寸竞态栅栏
+### 3. 贴图：稳定全输出画布 + 常驻双缓冲
 
-layer-shell 要求首次 configure 前不得 attach buffer。`pin.rs` 在每次 `set_size` 后发 `wl_display.sync` fence（`sync_fence` token），仅在栅栏触发后才提交缓冲，消除 resize 竞态。
+layer-shell 要求首次 configure 前不得 attach buffer；而 KWin 上用 `set_margin` 移动 layer surface 不重绘旧区域（残影）且 surface-local 指针坐标异步变化（拖动抖动/棘轮）。因此 `pin.rs` 为每个贴图创建**固定几何的全输出透明画布**（额外输出按需创建 `PinCanvas`），移动/缩放/旋转只改画布内绘制偏移，不再改 layer margin/size，旧 `sync_fence` 尺寸栅栏停用（`pin_sync_done` 保留空操作）。
+
+每个画布常驻两块复用 SHM buffer（`CanvasBuf`），重绘只重算「旧贴图矩形 ∪ 新贴图矩形」脏区并局部 `damage_buffer`；缓冲区块用 `stale` 列表在复用前按当前贴图状态重新生成。两块都在合成器手里时跳过本帧，由 `wl_surface.frame` 回调/80ms 定时器重试唤醒。截图前贴图以 `attach(NULL)` 取消映射（避免拍进截图），恢复时按 wlr-layer-shell 规则重新下发 layer 状态 + 空 commit 等 configure 后再挂 buffer（否则 KWin 协议错误断连，见 PROTOCOLS.md）。
 
 ### 4. 截图排除自身窗口
 
