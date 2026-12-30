@@ -427,7 +427,7 @@ impl App {
             ui_hover: None,
             ui_press: None,
             doc: Doc::default(),
-            tool: Tool::Rect,
+            tool: Tool::Arrow,
             color_idx,
             temp_color: self.temp_color.unwrap_or(ui::TEMP_DEFAULT),
             picking: false,
@@ -808,18 +808,27 @@ impl App {
                     self.overlay_toolbar_action(item);
                     return;
                 }
-                // Selection handles: resize the selected region.
-                if let Some(handle) = selection_handle_at(o, wx, wy) {
-                    if o.text.is_some() {
-                        self.finish_text_edit(true);
-                    }
-                    if let Some(o) = self.overlays.as_mut() {
-                        if let Some(orig) = o.sel {
-                            o.adjust = Some(Adjust { handle, orig });
-                            o.mark_all();
+                // Selection handles resize the selected region only when the
+                // press starts on/outside its border. Pressing inside the
+                // selection always draws with the active tool, so an arrow
+                // starting near the edge no longer turns into a resize.
+                let inside_selection = o
+                    .sel
+                    .map(|(x, y, w, h)| wx > x && wx < x + w && wy > y && wy < y + h)
+                    .unwrap_or(false);
+                if !inside_selection {
+                    if let Some(handle) = selection_handle_at(o, wx, wy) {
+                        if o.text.is_some() {
+                            self.finish_text_edit(true);
                         }
+                        if let Some(o) = self.overlays.as_mut() {
+                            if let Some(orig) = o.sel {
+                                o.adjust = Some(Adjust { handle, orig });
+                                o.mark_all();
+                            }
+                        }
+                        return;
                     }
-                    return;
                 }
                 let (ix, iy) = o.ws_to_img(wx, wy);
                 match o.tool {
