@@ -2020,6 +2020,7 @@ impl App {
             return;
         }
         match item {
+            ui::Item::Pointer => {}
             ui::Item::Tool(t) => {
                 if self.pins[i].text.is_some() {
                     self.finish_pin_text_edit(i, true);
@@ -3144,7 +3145,8 @@ fn draw_pin_toolbar(ctx: &CairoContext, tb: &PinToolbar, pin: Option<&Pin>) {
         None => (Tool::Rect, 0, ui::TEMP_DEFAULT, 4.0, false, false, false),
     };
     ui::draw_toolbar(
-        ctx, tw, tb.hover, tool, color_idx, temp_color, width, fill, can_undo, can_redo, false,
+        ctx, tw, tb.hover, tool, false, color_idx, temp_color, width, fill, can_undo, can_redo,
+        false,
     );
     ctx.restore();
 }

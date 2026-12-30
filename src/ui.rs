@@ -181,6 +181,9 @@ pub fn tool_tip(t: Tool) -> &'static str {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
+    /// Mouse/select mode: dragging re-selects the capture region instead of
+    /// drawing an annotation (shown only on the screenshot overlay toolbar).
+    Pointer,
     Tool(Tool),
     Undo,
     Redo,
@@ -219,6 +222,17 @@ pub fn toolbar_hits(toolbar_w: f64, show_gif: bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut x = PAD;
     let y = 5.0;
+    if show_gif {
+        // Mouse/select mode button (screenshot overlay only).
+        hits.push(Hit {
+            item: Item::Pointer,
+            x,
+            y,
+            w: BTN,
+            h: BTN,
+        });
+        x += BTN;
+    }
     for t in ALL_TOOLS {
         hits.push(Hit {
             item: Item::Tool(t),
@@ -356,6 +370,7 @@ pub fn draw_toolbar(
     w: f64,
     hover: Option<Item>,
     tool: Tool,
+    pointer_mode: bool,
     color_idx: usize,
     temp_color: Color,
     stroke_width: f64,
@@ -384,10 +399,29 @@ pub fn draw_toolbar(
     for hit in &hits {
         let is_hover = hover == Some(hit.item);
         match hit.item {
-            Item::Tool(t) => {
-                if is_hover || t == tool {
+            Item::Pointer => {
+                if is_hover || pointer_mode {
                     rounded_rect_path(ctx, hit.x, hit.y, hit.w, hit.h, 8.0);
-                    if t == tool {
+                    if pointer_mode {
+                        ctx.set_source_rgba(0.24, 0.52, 1.0, 0.95);
+                    } else {
+                        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+                    }
+                    let _ = ctx.fill();
+                }
+                draw_pointer_icon(
+                    ctx,
+                    hit.x + hit.w / 2.0,
+                    hit.y + hit.h / 2.0,
+                    20.0,
+                    [0.94, 0.95, 0.97, 1.0],
+                );
+            }
+            Item::Tool(t) => {
+                let active = !pointer_mode && t == tool;
+                if is_hover || active {
+                    rounded_rect_path(ctx, hit.x, hit.y, hit.w, hit.h, 8.0);
+                    if active {
                         ctx.set_source_rgba(0.24, 0.52, 1.0, 0.95);
                     } else {
                         ctx.set_source_rgba(1.0, 1.0, 1.0, 0.10);
@@ -624,6 +658,27 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
         4 => (t, p, v),
         _ => (v, p, q),
     }
+}
+
+/// Draw the mouse-pointer icon (arrow cursor) for the select mode button.
+pub fn draw_pointer_icon(ctx: &Context, cx: f64, cy: f64, size: f64, c: [f32; 4]) {
+    let s = size / 2.0;
+    ctx.save();
+    ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+    ctx.move_to(cx - s * 0.42, cy - s * 0.85);
+    ctx.line_to(cx - s * 0.42, cy + s * 0.62);
+    ctx.line_to(cx - s * 0.05, cy + s * 0.24);
+    ctx.line_to(cx + s * 0.18, cy + s * 0.78);
+    ctx.line_to(cx + s * 0.45, cy + s * 0.64);
+    ctx.line_to(cx + s * 0.22, cy + s * 0.12);
+    ctx.line_to(cx + s * 0.66, cy + s * 0.12);
+    ctx.close_path();
+    let _ = ctx.fill_preserve();
+    ctx.set_source_rgba(0.08, 0.09, 0.11, 0.9);
+    ctx.set_line_width(1.2);
+    ctx.set_line_join(LineJoin::Round);
+    let _ = ctx.stroke();
+    ctx.restore();
 }
 
 pub fn draw_tool_icon(ctx: &Context, tool: Tool, cx: f64, cy: f64, size: f64, c: [f32; 4]) {
@@ -1002,6 +1057,7 @@ mod visual_test {
                 tw,
                 Some(Item::Color(TEMP_SLOT)),
                 Tool::Rect,
+                false,
                 TEMP_SLOT,
                 [0.15, 0.72, 0.62, 1.0],
                 4.0,
@@ -1034,9 +1090,12 @@ mod visual_test {
         assert_eq!(colors, (0..PALETTE_SLOTS).collect::<Vec<_>>());
         assert!(toolbar_width(true) > 0.0);
         assert!(hits.iter().any(|h| h.item == Item::RecordGif));
-        // Pin edit toolbars use the same layout without the GIF recorder.
+        assert!(hits.iter().any(|h| h.item == Item::Pointer));
+        // Pin edit toolbars use the same layout without the GIF recorder or
+        // the overlay-only mouse/select button.
         let pin_hits = toolbar_hits(0.0, false);
         assert!(!pin_hits.iter().any(|h| h.item == Item::RecordGif));
+        assert!(!pin_hits.iter().any(|h| h.item == Item::Pointer));
         assert!(toolbar_width(true) > toolbar_width(false));
     }
 

@@ -199,6 +199,12 @@ pub struct Overlay {
     pub text: Option<TextSession>,
     pub last_click: Option<(std::time::Instant, f64, f64)>,
     pub adjust: Option<Adjust>,
+    /// Mouse/select mode: the toolbar highlights the pointer button and
+    /// dragging a box re-selects the region instead of drawing a shape.
+    pub pointer_mode: bool,
+    /// Selection to restore if a pointer-mode re-selection press turned out
+    /// to be a plain click (no drag).
+    pub reselect_prev: Option<(f64, f64, f64, f64)>,
     pub config: Config,
 }
 
@@ -427,7 +433,9 @@ impl App {
             ui_hover: None,
             ui_press: None,
             doc: Doc::default(),
-            tool: Tool::Arrow,
+            tool: Tool::Rect,
+            pointer_mode: true,
+            reselect_prev: None,
             color_idx,
             temp_color: self.temp_color.unwrap_or(ui::TEMP_DEFAULT),
             picking: false,
@@ -808,14 +816,52 @@ impl App {
                     self.overlay_toolbar_action(item);
                     return;
                 }
-                // Selection handles resize the selected region only when the
-                // press starts on/outside its border. Pressing inside the
-                // selection always draws with the active tool, so an arrow
-                // starting near the edge no longer turns into a resize.
                 let inside_selection = o
                     .sel
                     .map(|(x, y, w, h)| wx > x && wx < x + w && wy > y && wy < y + h)
                     .unwrap_or(false);
+                if o.pointer_mode {
+                    // Mouse/select mode: dragging inside the selection starts
+                    // a fresh region selection; border/outside handles still
+                    // resize the existing selection.
+                    if !inside_selection {
+                        if let Some(handle) = selection_handle_at(o, wx, wy) {
+                            if o.text.is_some() {
+                                self.finish_text_edit(true);
+                            }
+                            if let Some(o) = self.overlays.as_mut() {
+                                if let Some(orig) = o.sel {
+                                    o.adjust = Some(Adjust { handle, orig });
+                                    o.mark_all();
+                                }
+                            }
+                            return;
+                        }
+                    }
+                    if o.text.is_some() {
+                        self.finish_text_edit(true);
+                    }
+                    let Some(o) = self.overlays.as_mut() else {
+                        return;
+                    };
+                    let prev = o.sel;
+                    o.reselect_prev = prev;
+                    o.phase = Phase::Selecting;
+                    o.selecting = true;
+                    o.sel_from = Some((wx, wy));
+                    o.sel = Some((wx, wy, 0.0, 0.0));
+                    o.ui_press = None;
+                    o.ui_hover = None;
+                    o.adjust = None;
+                    o.drawing = None;
+                    o.erasing = false;
+                    o.mark_all();
+                    return;
+                }
+                // Selection handles resize the selected region only when the
+                // press starts on/outside its border. Pressing inside the
+                // selection always draws with the active tool, so an arrow
+                // starting near the edge no longer turns into a resize.
                 if !inside_selection {
                     if let Some(handle) = selection_handle_at(o, wx, wy) {
                         if o.text.is_some() {
@@ -942,7 +988,14 @@ impl App {
                         o.selecting = false;
                         o.sel_from = None;
                         o.ui_press = None;
-                        o.sel = None;
+                        if let Some(prev) = o.reselect_prev.take() {
+                            // Cancel a pointer-mode re-selection: restore the
+                            // previous region and return to annotating.
+                            o.sel = Some(prev);
+                            o.enter_annotating();
+                        } else {
+                            o.sel = None;
+                        }
                         o.mark_all();
                     }
                 } else {
@@ -977,12 +1030,23 @@ impl App {
                     return;
                 }
                 let ui_press = o.ui_press.take();
+                let prev_sel = o.reselect_prev.take();
                 o.selecting = false;
                 o.sel_from = None;
                 let Some((x, y, w, h)) = o.sel else {
                     return;
                 };
                 if w < 4.0 || h < 4.0 {
+                    if let Some(rect) = prev_sel {
+                        // Pointer-mode press without a drag: keep the old
+                        // region and stay in the overlay.
+                        o.sel = Some(rect);
+                        o.ui_hover = None;
+                        o.ui_press = None;
+                        o.enter_annotating();
+                        o.mark_all();
+                        return;
+                    }
                     if let Some(rect) = ui_press {
                         // Single click on a detected UI element selects it.
                         o.sel = Some(rect);
@@ -1231,6 +1295,7 @@ impl App {
                             self.finish_text_edit(true);
                         }
                         if let Some(o) = self.overlays.as_mut() {
+                            o.pointer_mode = false;
                             o.tool = t;
                             o.mark_all();
                         }
@@ -1302,6 +1367,21 @@ impl App {
 
     fn overlay_toolbar_action(&mut self, item: ui::Item) {
         match item {
+            ui::Item::Pointer => {
+                if self
+                    .overlays
+                    .as_ref()
+                    .map(|o| o.text.is_some())
+                    .unwrap_or(false)
+                {
+                    self.finish_text_edit(true);
+                }
+                if let Some(o) = self.overlays.as_mut() {
+                    o.pointer_mode = true;
+                    o.hover = Some(item);
+                    o.mark_all();
+                }
+            }
             ui::Item::Tool(t) => {
                 if self
                     .overlays
@@ -1312,6 +1392,7 @@ impl App {
                     self.finish_text_edit(true);
                 }
                 if let Some(o) = self.overlays.as_mut() {
+                    o.pointer_mode = false;
                     o.tool = t;
                     o.hover = Some(item);
                     o.mark_all();
@@ -1998,6 +2079,7 @@ impl App {
             }
             ["ov-toolbar", name] => {
                 let item = match *name {
+                    "pointer" | "mouse" => ui::Item::Pointer,
                     "rect" => ui::Item::Tool(Tool::Rect),
                     "ellipse" => ui::Item::Tool(Tool::Ellipse),
                     "arrow" => ui::Item::Tool(Tool::Arrow),
@@ -2059,10 +2141,11 @@ impl App {
             ["ov-state"] => {
                 if let Some(o) = self.overlays.as_ref() {
                     log::info!(
-                        "overlay: phase={:?} sel={:?} tool={:?} fill={} width={} shapes={} drawing={} toolbar={:?}",
+                        "overlay: phase={:?} sel={:?} tool={:?} pointer={} fill={} width={} shapes={} drawing={} toolbar={:?}",
                         o.phase,
                         o.sel,
                         o.tool,
+                        o.pointer_mode,
                         o.fill,
                         o.width,
                         o.doc.shapes.len(),
@@ -2356,8 +2439,19 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                     ctx.set_line_width(1.5);
                     ctx.rectangle(x + 0.75, y + 0.75, (w - 1.5).max(0.0), (h - 1.5).max(0.0));
                     let _ = ctx.stroke();
-                    // Corner handles.
-                    for (hx, hy) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+                    // Eight resize handles: four corners plus four edge
+                    // midpoints (matching `selection_handle_at` hit testing).
+                    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                    let mut handles = vec![(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
+                    if w >= 24.0 {
+                        handles.push((cx, y));
+                        handles.push((cx, y + h));
+                    }
+                    if h >= 24.0 {
+                        handles.push((x, cy));
+                        handles.push((x + w, cy));
+                    }
+                    for (hx, hy) in handles {
                         ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
                         ctx.rectangle(hx - 4.0, hy - 4.0, 8.0, 8.0);
                         let _ = ctx.fill_preserve();
@@ -2388,6 +2482,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                             tw,
                             if o.active == Some(idx) { o.hover } else { None },
                             o.tool,
+                            o.pointer_mode,
                             o.color_idx,
                             o.temp_color,
                             o.width,
@@ -2440,6 +2535,9 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                 }
                 (OverlayMode::Capture, Phase::Selecting) => {
                     "拖动框选 · C 复制颜色(HEX+RGBA) · Enter 整屏复制 · Esc 取消"
+                }
+                (OverlayMode::Capture, Phase::Annotating) if o.pointer_mode => {
+                    "拖动重新框选 · Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) => {
                     "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
