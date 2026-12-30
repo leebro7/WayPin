@@ -23,6 +23,7 @@ mod redact;
 mod record;
 mod save;
 mod settings_ui;
+mod tablet;
 mod text;
 mod tray;
 mod ui;

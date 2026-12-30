@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "waypin"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -2765,6 +2765,7 @@ dependencies = [
  "smithay-client-toolkit",
  "toml",
  "wayland-client",
+ "wayland-protocols",
  "wl-clipboard-rs",
  "xkbcommon 0.9.0",
  "zbus",

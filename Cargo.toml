@@ -1,6 +1,6 @@
 [package]
 name = "waypin"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 
 [dependencies]
@@ -25,6 +25,7 @@ smithay-client-toolkit = "0.21.1"
 toml = "1.2.3"
 regex = "1.11"
 wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client"] }
 wl-clipboard-rs = "0.9.5"
 xkbcommon = "0.9.0"
 zbus = "5.19.0"

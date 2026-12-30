@@ -1528,6 +1528,7 @@ impl App {
 
     fn pin_edit_motion(&mut self, i: usize, fx: f64, fy: f64) {
         let shift = self.modifiers.shift;
+        let pressure = self.input_pressure.clamp(0.05, 1.0);
         let Some(pin) = self.pins.get_mut(i) else {
             return;
         };
@@ -1546,16 +1547,19 @@ impl App {
                 };
                 if append {
                     shape.points.push((fx, fy));
+                    shape.pressures.push(pressure);
                     changed = true;
                 }
             } else {
                 shape.x1 = fx;
                 shape.y1 = fy;
+                shape.pressure = shape.pressure.max(pressure);
                 annotate::constrain_drag(shape, shift);
                 changed = true;
             }
         } else if pin.erasing {
-            if pin.doc.erase_at(fx, fy, 4.0) {
+            let rad = 4.0 * annotate::pressure_factor(pressure).max(0.35);
+            if pin.doc.erase_at(fx, fy, rad) {
                 changed = true;
             }
         }
@@ -1587,6 +1591,8 @@ impl App {
     }
 
     fn pin_edit_press(&mut self, i: usize, fx: f64, fy: f64) {
+        let pressure = self.input_pressure.clamp(0.05, 1.0);
+        let eraser_input = self.input_eraser;
         if self.pins.get(i).map(|p| p.picking).unwrap_or(false) {
             let Some(color) = self.pin_pick_color_at(i, fx, fy) else {
                 return;
@@ -1604,7 +1610,7 @@ impl App {
             self.finish_pin_text_edit(i, true);
         }
         let Some(pin) = self.pins.get(i) else { return };
-        let tool = pin.tool;
+        let tool = if eraser_input { Tool::Eraser } else { pin.tool };
         let color = pin.current_color();
         let width = pin.width;
         // Brush size / font size are UI (screen) pixels. Annotations live in
@@ -1653,7 +1659,8 @@ impl App {
                     pin.dirty = true;
                 } else {
                     pin.erasing = true;
-                    if pin.doc.erase_at(fx, fy, 4.0) {
+                    let rad = 4.0 * annotate::pressure_factor(pressure).max(0.35);
+                    if pin.doc.erase_at(fx, fy, rad) {
                         pin.dirty = true;
                     }
                 }
@@ -1665,10 +1672,12 @@ impl App {
                 let id = pin.doc.new_id();
                 let fill = pin.fill && t.supports_fill();
                 let mut shape = Shape::new(id, t, color, stroke, fill, fx, fy);
+                shape.pressure = pressure;
                 shape.block = block;
                 shape.font_size = font_size;
                 if shape.is_brush() {
                     shape.points.push((fx, fy));
+                    shape.pressures.push(pressure);
                 }
                 pin.drawing = Some(shape);
                 pin.dirty = true;

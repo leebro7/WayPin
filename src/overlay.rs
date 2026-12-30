@@ -51,6 +51,13 @@ pub struct Adjust {
     pub orig: (f64, f64, f64, f64),
 }
 
+/// Active "left+right mouse chord" drag that moves the whole selection.
+#[derive(Clone, Copy, Debug)]
+pub struct SelMove {
+    pub orig: (f64, f64, f64, f64),
+    pub start: (f64, f64),
+}
+
 /// Return which selection handle (corner or edge) is under `(wx, wy)`.
 pub fn selection_handle_at(o: &Overlay, wx: f64, wy: f64) -> Option<SelHandle> {
     let (x, y, w, h) = o.sel?;
@@ -205,6 +212,10 @@ pub struct Overlay {
     /// Selection to restore if a pointer-mode re-selection press turned out
     /// to be a plain click (no drag).
     pub reselect_prev: Option<(f64, f64, f64, f64)>,
+    /// Left mouse button currently held on the overlay.
+    pub left_down: bool,
+    /// Left+right chord drag moving the selection.
+    pub move_sel: Option<SelMove>,
     pub config: Config,
 }
 
@@ -436,6 +447,8 @@ impl App {
             tool: Tool::Rect,
             pointer_mode: true,
             reselect_prev: None,
+            left_down: false,
+            move_sel: None,
             color_idx,
             temp_color: self.temp_color.unwrap_or(ui::TEMP_DEFAULT),
             picking: false,
@@ -590,6 +603,9 @@ impl App {
             PointerEventKind::Press { button, .. } => {
                 self.cursor_pos = Some((wx, wy));
                 if button == BTN_LEFT {
+                    if let Some(o) = self.overlays.as_mut() {
+                        o.left_down = true;
+                    }
                     self.overlay_left_press(idx, wx, wy, time);
                 } else if button == BTN_RIGHT {
                     self.overlay_right_press(idx, wx, wy);
@@ -597,7 +613,35 @@ impl App {
             }
             PointerEventKind::Release { button, .. } => {
                 if button == BTN_LEFT {
-                    self.overlay_left_release(idx, wx, wy);
+                    if let Some(o) = self.overlays.as_mut() {
+                        o.left_down = false;
+                    }
+                    if self
+                        .overlays
+                        .as_mut()
+                        .map(|o| o.move_sel.take().is_some())
+                        .unwrap_or(false)
+                    {
+                        // Finished moving the selection with the left+right chord.
+                        if let Some(o) = self.overlays.as_mut() {
+                            o.enter_annotating();
+                            o.mark_all();
+                        }
+                    } else {
+                        self.overlay_left_release(idx, wx, wy);
+                    }
+                } else if button == BTN_RIGHT {
+                    if self
+                        .overlays
+                        .as_mut()
+                        .map(|o| o.move_sel.take().is_some())
+                        .unwrap_or(false)
+                    {
+                        if let Some(o) = self.overlays.as_mut() {
+                            o.enter_annotating();
+                            o.mark_all();
+                        }
+                    }
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
@@ -621,6 +665,7 @@ impl App {
 
     fn overlay_motion(&mut self, idx: usize, wx: f64, wy: f64) {
         let shift = self.modifiers.shift;
+        let pressure = self.input_pressure.clamp(0.05, 1.0);
         let Some(o) = self.overlays.as_mut() else {
             return;
         };
@@ -638,6 +683,29 @@ impl App {
             return;
         }
 
+        if let Some(mv) = o.move_sel {
+            // Left+right chord: translate the whole selection, clamped to the
+            // workspace while keeping its size.
+            let old_sel = o.sel;
+            let old_tb = o.toolbar_rect;
+            let (ox, oy, ow, oh) = mv.orig;
+            let nx = (ox + (wx - mv.start.0)).clamp(0.0, (o.ws_w - ow).max(0.0));
+            let ny = (oy + (wy - mv.start.1)).clamp(0.0, (o.ws_h - oh).max(0.0));
+            o.sel = Some((nx, ny, ow, oh));
+            o.toolbar_layout();
+            let pad = 96.0;
+            for r in [old_sel, o.sel] {
+                if let Some((x, y, w, h)) = r {
+                    o.mark_rect((x - pad, y - pad, w + pad * 2.0, h + pad * 2.0));
+                }
+            }
+            for r in [old_tb, o.toolbar_rect] {
+                if let Some((x, y, w, h)) = r {
+                    o.mark_rect((x - 8.0, y - 8.0, w + 16.0, h + 16.0));
+                }
+            }
+            return;
+        }
         match o.phase {
             Phase::Selecting => {
                 if o.selecting {
@@ -715,10 +783,12 @@ impl App {
                         };
                         if append {
                             shape.points.push((ix, iy));
+                            shape.pressures.push(pressure);
                         }
                     } else {
                         shape.x1 = ix;
                         shape.y1 = iy;
+                        shape.pressure = shape.pressure.max(pressure);
                         annotate::constrain_drag(shape, shift);
                     }
                     if let Some((bx, by, bw, bh)) = shape_ws_bbox(shape, sx, sy, origin) {
@@ -727,7 +797,8 @@ impl App {
                 }
                 if o.erasing {
                     let (ix, iy) = o.ws_to_img(wx, wy);
-                    if o.doc.erase_at(ix, iy, 4.0) {
+                    let rad = 4.0 * annotate::pressure_factor(pressure).max(0.35);
+                    if o.doc.erase_at(ix, iy, rad) {
                         o.mark_all();
                     }
                 }
@@ -740,6 +811,8 @@ impl App {
 
     fn overlay_left_press(&mut self, idx: usize, wx: f64, wy: f64, now: std::time::Instant) {
         let shift = self.modifiers.shift;
+        let pressure = self.input_pressure.clamp(0.05, 1.0);
+        let eraser_input = self.input_eraser;
         let Some(o) = self.overlays.as_mut() else {
             return;
         };
@@ -820,7 +893,7 @@ impl App {
                     .sel
                     .map(|(x, y, w, h)| wx > x && wx < x + w && wy > y && wy < y + h)
                     .unwrap_or(false);
-                if o.pointer_mode {
+                if o.pointer_mode && !eraser_input {
                     // Mouse/select mode: dragging inside the selection starts
                     // a fresh region selection; border/outside handles still
                     // resize the existing selection.
@@ -877,7 +950,8 @@ impl App {
                     }
                 }
                 let (ix, iy) = o.ws_to_img(wx, wy);
-                match o.tool {
+                let active_tool = if eraser_input { Tool::Eraser } else { o.tool };
+                match active_tool {
                     Tool::Text => {
                         // Finish an existing edit if clicking elsewhere.
                         if o.text.is_some() {
@@ -920,7 +994,8 @@ impl App {
                             o.drawing = Some(shape);
                         } else {
                             o.erasing = true;
-                            o.doc.erase_at(ix, iy, 4.0);
+                            let rad = 4.0 * annotate::pressure_factor(pressure).max(0.35);
+                            o.doc.erase_at(ix, iy, rad);
                         }
                         o.mark_all();
                     }
@@ -929,10 +1004,12 @@ impl App {
                         let color = o.current_color();
                         let fill = o.fill && t.supports_fill();
                         let mut shape = Shape::new(id, t, color, o.width, fill, ix, iy);
+                        shape.pressure = pressure;
                         shape.block = o.config.mosaic_block.max(2);
                         shape.font_size = o.text_font_size();
                         if shape.is_brush() {
                             shape.points.push((ix, iy));
+                            shape.pressures.push(pressure);
                         }
                         o.drawing = Some(shape);
                         o.mark_surface(idx);
@@ -948,6 +1025,47 @@ impl App {
         let Some(o) = self.overlays.as_ref() else {
             return;
         };
+        // Left+right mouse chord while the left button is held: drag moves the
+        // selection instead of closing the overlay or cancelling a drawing.
+        if o.mode == OverlayMode::Capture && o.left_down {
+            if o.phase == Phase::Selecting && o.selecting {
+                if let Some(prev) = o.reselect_prev {
+                    if let Some(o) = self.overlays.as_mut() {
+                        o.reselect_prev = None;
+                        o.selecting = false;
+                        o.sel_from = None;
+                        o.ui_press = None;
+                        o.ui_hover = None;
+                        o.phase = Phase::Annotating;
+                        o.sel = Some(prev);
+                        o.move_sel = Some(SelMove {
+                            orig: prev,
+                            start: (wx, wy),
+                        });
+                        o.toolbar_layout();
+                        o.mark_all();
+                    }
+                    return;
+                }
+            } else if o.phase == Phase::Annotating {
+                if let Some((x, y, w, h)) = o.sel {
+                    if wx >= x && wx <= x + w && wy >= y && wy <= y + h {
+                        if let Some(o) = self.overlays.as_mut() {
+                            o.drawing = None;
+                            o.erasing = false;
+                            o.adjust = None;
+                            o.move_sel = Some(SelMove {
+                                orig: (x, y, w, h),
+                                start: (wx, wy),
+                            });
+                            o.toolbar_layout();
+                            o.mark_all();
+                        }
+                        return;
+                    }
+                }
+            }
+        }
         if o.mode == OverlayMode::PickColor {
             if shift {
                 let notifications = o.config.notifications;
@@ -2077,6 +2195,46 @@ impl App {
                     o.mark_all();
                 }
             }
+            ["ov-pen", action, x, y, p] => {
+                let (Some(wx), Some(wy), Some(p)) = (
+                    x.parse::<f64>().ok(),
+                    y.parse::<f64>().ok(),
+                    p.parse::<f64>().ok(),
+                ) else {
+                    return;
+                };
+                let Some(o) = self.overlays.as_ref() else {
+                    return;
+                };
+                let Some(s) = o.surfaces.first() else { return };
+                let wl = s.wl.clone();
+                let (ox, oy) = (s.ox as f64, s.oy as f64);
+                let kind = match *action {
+                    "move" => PointerEventKind::Motion { time: 0 },
+                    "press" => PointerEventKind::Press {
+                        time: 0,
+                        button: BTN_LEFT,
+                        serial: 0,
+                    },
+                    "release" => PointerEventKind::Release {
+                        time: 0,
+                        button: BTN_LEFT,
+                        serial: 0,
+                    },
+                    _ => return,
+                };
+                self.input_pressure = p.clamp(0.05, 1.0);
+                self.input_eraser = false;
+                let ev = PointerEvent {
+                    surface: wl,
+                    position: (wx - ox, wy - oy),
+                    kind,
+                };
+                self.overlay_pointer(0, &ev);
+                if let Some(o) = self.overlays.as_mut() {
+                    o.mark_all();
+                }
+            }
             ["ov-toolbar", name] => {
                 let item = match *name {
                     "pointer" | "mouse" => ui::Item::Pointer,
@@ -2154,9 +2312,12 @@ impl App {
                     );
                     for (k, sh) in o.doc.shapes.iter().enumerate() {
                         log::info!(
-                            "  shape {k}: tool={:?} fill={} ({:.0},{:.0})-({:.0},{:.0}) w={:.1}",
+                            "  shape {k}: tool={:?} fill={} p={:.2} pts={} pressures={} ({:.0},{:.0})-({:.0},{:.0}) w={:.1}",
                             sh.tool,
                             sh.fill,
+                            sh.pressure,
+                            sh.points.len(),
+                            sh.pressures.len(),
                             sh.x0,
                             sh.y0,
                             sh.x1,
@@ -2537,7 +2698,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                     "拖动框选 · C 复制颜色(HEX+RGBA) · Enter 整屏复制 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) if o.pointer_mode => {
-                    "拖动重新框选 · Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Esc 取消"
+                    "左键拖动重新框选 · 左右键一起拖动移动选区 · Enter 复制 · Ctrl+S 保存 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) => {
                     "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"

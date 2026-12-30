@@ -92,7 +92,8 @@ flowchart TB
 | `pin.rs` | 3663 | 贴图：稳定全输出画布（无 margin 移动，常驻双缓冲 + 脏矩形重绘）、缩放/旋转/翻转、再编辑、输入区域裁剪 |
 | `history.rs` / `history_ui.rs` | 1000 | 历史 PNG + JSON 索引；历史浏览面板 |
 | `settings_ui.rs` | 2085 | WaySetting 偏好窗口（常规/截图/上传/快捷键 4 个 Tab，5 个全局热键） |
-| `ui.rs` | 1103 | 自绘 UI 原语：工具栏、按钮、图标（cairo 绘制，无控件库；含 GIF 录制按钮） |
+| `ui.rs` | 1095 | 自绘 UI 原语：工具栏（含鼠标/选择模式按钮）、按钮、图标（cairo 绘制，无控件库；含 GIF 录制按钮） |
+| `tablet.rs` | 456 | 数位板协议（`zwp_tablet_v2`）：笔/橡皮擦事件、光标、压感传入 overlay/贴图 |
 | `annotate.rs` | 1182 | 标注模型（Shape/Doc）与 cairo 渲染，overlay 与贴图共享 |
 | `text.rs` | 840 | Pango + Cairo 文字排版渲染（含 IME preedit） |
 | `capture.rs` | 375 | 截图后端（KWin ScreenShot2 / wlr-screencopy），自动排除自身窗口 |

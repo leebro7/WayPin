@@ -12,6 +12,7 @@ WayPin 直接使用 Wayland 核心协议与以下扩展，全部通过
 | `zwlr_screencopy_manager_v1` / KWin ScreenShot2 | 截屏 | 必需 |
 | `zwlr_data_control_manager_v1` / `ext_data_control_manager_v1` | 剪贴板 | 必需 |
 | `zwp_text_input_manager_v3` | IME（fcitx5 等） | 可选 |
+| `zwp_tablet_manager_v2` / `zwp_tablet_tool_v2` | 数位板/手写笔绝对坐标、压感、橡皮擦笔尖与光标 | 可选 |
 | `org.freedesktop.portal.GlobalShortcuts` | 全局快捷键 | 必需（非 X11，不用 KGlobalAccel） |
 | `org.freedesktop.Notifications` | 桌面通知 | 可选 |
 | `org.kde.kwin.StatusNotifierItem` (ksni) | 托盘图标 | 可选 |
@@ -35,6 +36,14 @@ WayPin 直接使用 Wayland 核心协议与以下扩展，全部通过
 - 交互区域用 `wl_surface.set_input_region` 裁到当前贴图矩形与画布的交集（passthrough 时为空区域），随每次重绘提交；画布其余透明区域点击穿透。多个贴图的重叠命中仍由各画布输入区域决定。
 - 贴图尺寸变化不再触发 layer `set_size` / configure 竞态（旧的 `sync_fence` 字段与 `pin_sync_done` 保留为空操作）；IME 的 `set_cursor_rectangle` 使用相对所属画布原点的坐标（`pin.x - canvas.ox` 偏移）。
 - 截图前 `hide_own_windows` 把贴图画布 `attach(NULL)` 取消映射，恢复时 `restore_own_windows` 重新下发 layer 状态 + 空 commit 等 configure，并把各 buffer 的 `stale` 标为整块输出（取消映射会丢弃合成器侧缓冲内容）；`pin_configure_canvas` 只在尺寸真正变化时清空缓冲池。
+
+## 数位板（tablet-v2，`tablet.rs`）
+
+- 绑定 `zwp_tablet_manager_v2`（版本 1..=2）后用 `get_tablet_seat(wl_seat)` 订阅 `tablet_added` / `tool_added` / `pad_added`；pad 事件暂不映射快捷键（对象保留忽略事件，避免和已入队的描述事件竞态）。
+- `event_created_child!` 必须为 `zwp_tablet_seat_v2` 的 `tablet_added`(0)/`tool_added`(1)/`pad_added`(2)、`zwp_tablet_pad_v2` 的 `group`(0)、`zwp_tablet_pad_group_v2` 的 `ring`(1)/`strip`(2) 提供特化，否则 wayland-client 在首个事件直接 panic（`Missing event_created_child specialization`）。
+- 工具事件按 `frame` 合并：`motion`(fixed → f64)、`pressure`(0..65535 → 0..1)、`down`/`up` 与 `proximity_in`/`out` 组成一帧；flush 时转成与鼠标相同的合成 `PointerEvent` 走 `dispatch_pointer_event`，因此 overlay 选区/标注、贴图拖动与贴图编辑自动获得数位板支持。
+- 压感存于 `App::input_pressure`（鼠标恒为 1.0）：矩形/椭圆/箭头/直线按笔压力缩放线宽（`pressure_factor = 0.2 + 0.8p`，鼠标 p=1 保持原宽度），画笔/记号笔逐点记录 `Shape::pressures` 画变宽笔画，橡皮擦按压力缩放擦除半径。`zwp_tablet_tool_v2.type == eraser` 笔尖在按下时强制走橡皮擦工具（`App::input_eraser`）。
+- 光标：首次 `proximity_in` 时创建 24×24 十字光标 surface（`paint_buffer` + commit）并调用 `tool.set_cursor(serial, Some(&cursor), 12, 12)`；KWin 只对客户自己的 surface 显示该光标。
 
 ## 设置窗口：layer-shell → xdg-shell 的迁移（教训）
 

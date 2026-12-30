@@ -28,7 +28,8 @@ waypin status     # MCP 工具也有同名 waypin_status
 | 命令 | 作用 |
 |---|---|
 | `debug ov-start x y w h` | 在已打开的 overlay 中设定选区（工作区逻辑坐标），进入标注阶段 |
-| `debug ov-pointer action wx wy` | 模拟指针（`x y` / `down` / `up` 等） |
+| `debug ov-pointer action wx wy` | 模拟指针（`x y` / `down` / `up` 等）；`action` 支持 `press` / `move` / `release` / `right` |
+| `debug ov-pen action wx wy pressure` | 模拟数位板笔事件（`pressure` 为 0..1），用于验证压感笔画/线宽/橡皮半径 |
 | `debug ov-key spec` | 模拟按键（如 `enter`、`ctrl+s`） |
 | `debug ov-mods spec` | 设置修饰键 `none` / `shift` / `ctrl`（**用完设回 none**，否则后续测试带残键） |
 | `debug ov-type text` | 注入文本到文字工具 |
@@ -180,6 +181,7 @@ waypin upload test.png --no-copy
 | 强行杀掉正在录屏的客户端后，下一次 portal 调用可能卡顿 15–30 秒（等后端清理） | 尽量用 `record-stop` / `--stop` 正常停止 |
 | 贴图用鼠标拖动后出现长串残影/抖动（切换焦点才恢复）：layer-shell margin 移动在 KWin 不重绘旧区域且 surface-local 坐标异步反馈 | 贴图已改为固定全输出画布，只改画布内绘制偏移；不要再用 margin 移动贴图（见 PROTOCOLS.md） |
 | 截图后贴图消失、daemon 日志 `Protocol error: a buffer has been attached to a layer surface prior to the first layer_surface.configure event`：`hide_own_windows` 的 `attach(NULL)` 取消映射后 layer surface 回到初始状态，`restore_own_windows` 直接重挂 buffer 被 KWin 断连（systemd 拉起新进程，旧贴图全丢） | 恢复时重设 anchor/size/margin/exclusive/keyboard + 空 commit 等新 configure 再绘制；贴图/工具栏/菜单/历史/设置都要处理（见 PROTOCOLS.md 规则 1） |
+| 数位板守护进程启动即 panic `Missing event_created_child specialization for event opcode 0 of zwp_tablet_seat_v2` | 为 seat/pad/pad_group 的 new_id 事件实现 `wayland_client::event_created_child!`（见 PROTOCOLS.md「数位板」） |
 | 贴图拖动「一卡一卡」且 RSS 峰到 171MB：上一版每次 motion 都 `SlotPool::create_buffer` 新建 8MB 输出级 slot，旧 buffer 未释放时池不断扩容/remap | 改为每画布常驻双缓冲 `CanvasBuf` + 脏矩形重绘/局部 damage；压测 240 次移动 CPU 约 0.05s（见 PROTOCOLS.md「贴图：稳定全输出画布」） |
 
 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [PROTOCOLS.md](PROTOCOLS.md)

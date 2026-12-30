@@ -8,6 +8,13 @@ use std::collections::HashMap;
 
 pub type Color = [f32; 4];
 
+/// Map normalized pen pressure (0..1, 1.0 = full/mouse) to a stroke-width
+/// multiplier. Mouse / pressure-less input always uses 1.0 so existing
+/// behaviour is unchanged; a light tablet touch gets a thin stroke.
+pub fn pressure_factor(p: f64) -> f64 {
+    0.2 + 0.8 * p.clamp(0.0, 1.0)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tool {
     Rect,
@@ -82,6 +89,11 @@ pub struct Shape {
     pub color: Color,
     pub width: f64,
     pub fill: bool,
+    /// Normalized pressure (0..1); 1.0 for mouse / pressure-less input.
+    pub pressure: f64,
+    /// Per-point normalized pressure for free-hand strokes (parallel to
+    /// `points`); empty for non-stroke shapes.
+    pub pressures: Vec<f64>,
     /// Bounding box / endpoints (image pixel coordinates).
     pub x0: f64,
     pub y0: f64,
@@ -102,6 +114,8 @@ impl Shape {
             color,
             width,
             fill,
+            pressure: 1.0,
+            pressures: Vec::new(),
             x0: x,
             y0: y,
             x1: x,
@@ -112,6 +126,21 @@ impl Shape {
             block: 12,
             number: 0,
         }
+    }
+
+    /// Effective stroke width after applying pen pressure (box/line tools).
+    /// Free-hand brushes use per-point pressure while rendering instead.
+    pub fn stroke_width(&self) -> f64 {
+        if self.is_brush() {
+            self.width
+        } else {
+            self.width * pressure_factor(self.pressure)
+        }
+    }
+
+    /// Pressure of brush point `i` (falls back to the shape pressure).
+    pub fn pressure_at(&self, i: usize) -> f64 {
+        self.pressures.get(i).copied().unwrap_or(self.pressure)
     }
 
     /// True when the shape is a free-hand brush stroke: Pen/Marker, or
@@ -604,7 +633,7 @@ pub fn draw_shape(ctx: &Context, shape: &Shape, base: &ImageSurface, cache: &mut
                 ctx.fill_preserve().ok();
             }
             ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
-            ctx.set_line_width(shape.width);
+            ctx.set_line_width(shape.stroke_width());
             ctx.stroke().ok();
         }
         Tool::Ellipse => {
@@ -620,13 +649,13 @@ pub fn draw_shape(ctx: &Context, shape: &Shape, base: &ImageSurface, cache: &mut
                 ctx.fill_preserve().ok();
             }
             ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
-            ctx.set_line_width(shape.width);
+            ctx.set_line_width(shape.stroke_width());
             ctx.stroke().ok();
         }
         Tool::Arrow => draw_arrow(ctx, shape),
         Tool::Line => {
             ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
-            ctx.set_line_width(shape.width);
+            ctx.set_line_width(shape.stroke_width());
             ctx.move_to(shape.x0, shape.y0);
             ctx.line_to(shape.x1, shape.y1);
             ctx.stroke().ok();
@@ -634,9 +663,7 @@ pub fn draw_shape(ctx: &Context, shape: &Shape, base: &ImageSurface, cache: &mut
         Tool::Pen => {
             if shape.points.len() >= 2 {
                 ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
-                ctx.set_line_width(shape.width);
-                smooth_path(ctx, &shape.points);
-                ctx.stroke().ok();
+                stroke_pressured(ctx, shape, 1.0);
             }
         }
         Tool::Marker => {
@@ -645,9 +672,7 @@ pub fn draw_shape(ctx: &Context, shape: &Shape, base: &ImageSurface, cache: &mut
                 // Highlighter keeps its translucent look while respecting
                 // the RGBA color's alpha.
                 ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64 * 0.45);
-                ctx.set_line_width(shape.width * 4.0);
-                smooth_path(ctx, &shape.points);
-                ctx.stroke().ok();
+                stroke_pressured(ctx, shape, 4.0);
             }
         }
         Tool::Mosaic | Tool::Blur => {
@@ -855,13 +880,14 @@ fn draw_arrow(ctx: &Context, shape: &Shape) {
         return;
     }
     let angle = dy.atan2(dx);
-    let head = (shape.width * 4.5).max(14.0).min(len * 0.75);
+    let sw = shape.stroke_width();
+    let head = (sw * 4.5).max(14.0).min(len * 0.75);
     let half = head * 0.48;
     // Shaft ends inside the head.
     let sx = x1 - angle.cos() * head * 0.72;
     let sy = y1 - angle.sin() * head * 0.72;
     ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
-    ctx.set_line_width(shape.width);
+    ctx.set_line_width(sw);
     ctx.move_to(x0, y0);
     ctx.line_to(sx, sy);
     ctx.stroke().ok();
@@ -875,6 +901,36 @@ fn draw_arrow(ctx: &Context, shape: &Shape) {
     ctx.line_to(bx - px * half, by - py * half);
     ctx.close_path();
     ctx.fill().ok();
+}
+
+/// Stroke a free-hand path, tapering each segment by the pen pressure at its
+/// points when the stroke carries real pressure data. Falls back to the
+/// constant-width smooth path for mouse input.
+fn stroke_pressured(ctx: &Context, shape: &Shape, width_scale: f64) {
+    let pts = &shape.points;
+    let base = shape.width * width_scale;
+    if shape.pressures.len() != pts.len() || shape.pressures.iter().all(|p| (*p - 1.0).abs() < 1e-3) {
+        ctx.set_line_width(base);
+        smooth_path(ctx, pts);
+        ctx.stroke().ok();
+        return;
+    }
+    ctx.set_line_cap(cairo::LineCap::Round);
+    ctx.set_line_join(cairo::LineJoin::Round);
+    let width_at = |i: usize| (base * pressure_factor(shape.pressure_at(i))).max(0.6);
+    for i in 0..pts.len() - 1 {
+        let w = (width_at(i) + width_at(i + 1)) * 0.5;
+        ctx.set_line_width(w);
+        ctx.move_to(pts[i].0, pts[i].1);
+        ctx.line_to(pts[i + 1].0, pts[i + 1].1);
+        ctx.stroke().ok();
+    }
+    // Round joints / end caps filled at each point's own pressure width.
+    for (i, &(x, y)) in pts.iter().enumerate() {
+        let r = width_at(i) * 0.5;
+        ctx.arc(x, y, r, 0.0, std::f64::consts::TAU);
+        ctx.fill().ok();
+    }
 }
 
 fn smooth_path(ctx: &Context, pts: &[(f64, f64)]) {
@@ -1178,5 +1234,74 @@ mod visual_test {
         )
         .unwrap();
         drop(base);
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+
+    #[test]
+    fn pressure_factor_preserves_mouse_width_at_one() {
+        assert!((pressure_factor(1.0) - 1.0).abs() < 1e-9);
+        assert!(pressure_factor(0.0) < pressure_factor(0.5));
+        assert!(pressure_factor(0.5) < pressure_factor(1.0));
+        assert!(pressure_factor(0.0) >= 0.2);
+    }
+
+    #[test]
+    fn box_shape_stroke_width_tracks_pressure() {
+        let mut rect = Shape::new(1, Tool::Rect, [1.0; 4], 10.0, false, 0.0, 0.0);
+        assert!((rect.stroke_width() - 10.0).abs() < 1e-9);
+        rect.pressure = 0.5;
+        assert!(rect.stroke_width() < 10.0);
+        assert!(rect.stroke_width() > 0.0);
+        let brush = Shape::new(2, Tool::Pen, [1.0; 4], 6.0, false, 0.0, 0.0);
+        assert!((brush.stroke_width() - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pressure_stroke_renders_without_error() {
+        let base = Frame::new(80, 80, vec![0u8; 80 * 80 * 4]).unwrap();
+        let base_surface = base.to_cairo().unwrap();
+        let canvas = ImageSurface::create(cairo::Format::ARgb32, 80, 80).unwrap();
+        let ctx = Context::new(&canvas).unwrap();
+        let mut shape = Shape::new(1, Tool::Pen, [1.0, 0.0, 0.0, 1.0], 8.0, false, 5.0, 5.0);
+        shape.points = vec![(5.0, 5.0), (20.0, 15.0), (40.0, 30.0), (60.0, 50.0)];
+        shape.pressures = vec![0.2, 0.5, 0.8, 1.0];
+        let mut cache = RenderCache::default();
+        draw_shape(&ctx, &shape, &base_surface, &mut cache);
+    }
+}
+
+#[cfg(test)]
+mod pressure_render_tests {
+    use super::*;
+
+    #[test]
+    fn pressurized_pen_stroke_is_thinner_at_low_pressure() {
+        let base = Frame::new(120, 60, vec![0u8; 120 * 60 * 4]).unwrap();
+        let base_surface = base.to_cairo().unwrap();
+        let mut canvas = ImageSurface::create(cairo::Format::ARgb32, 120, 60).unwrap();
+        {
+            let ctx = Context::new(&canvas).unwrap();
+            let mut shape = Shape::new(1, Tool::Pen, [1.0, 0.0, 0.0, 1.0], 12.0, false, 10.0, 30.0);
+            shape.points = vec![(10.0, 30.0), (60.0, 30.0), (110.0, 30.0)];
+            shape.pressures = vec![0.1, 0.1, 1.0];
+            let mut cache = RenderCache::default();
+            draw_shape(&ctx, &shape, &base_surface, &mut cache);
+        }
+        canvas.flush();
+        let data = canvas.data().unwrap().to_vec();
+        let stride = canvas.stride() as usize;
+        let alpha_at = |x: usize, y: usize| data[y * stride + x * 4 + 3];
+        let count_col = |x: usize| (0..60).filter(|&y| alpha_at(x, y) > 200).count();
+        // Near the low-pressure start the stroke is visibly thinner than near
+        // the full-pressure end.
+        let start = count_col(12);
+        let mid = count_col(55);
+        let end = count_col(108);
+        assert!(start < end, "start {start} should be thinner than end {end}");
+        assert!(mid < end, "mid {mid} should be thinner than end {end}");
     }
 }

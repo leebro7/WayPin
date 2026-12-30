@@ -103,6 +103,13 @@ pub struct App {
     pub focus: Focus,
     pub focused_surface: Option<wl_surface::WlSurface>,
     pub cursor_pos: Option<(f64, f64)>,
+    /// Graphics tablet protocol state (`zwp_tablet_v2`).
+    pub tablet: crate::tablet::TabletState,
+    /// Pen pressure (0..1) for the current synthetic pointer event; 1.0 for
+    /// mouse input. Annotation code scales strokes/eraser by this value.
+    pub input_pressure: f64,
+    /// True while a tablet eraser tool is in contact (forces eraser action).
+    pub input_eraser: bool,
 
     pub config: Config,
     /// Last color sampled on screen, kept in memory for the palette's
@@ -174,6 +181,7 @@ impl App {
         let text_input_mgr: Option<ZwpTextInputManagerV3> =
             globals.bind(&qh, 1..=1, GlobalData).ok();
         let text_input_available = text_input_mgr.is_some();
+        let tablet = crate::tablet::bind(globals, &qh, initial_seat.as_ref());
 
         Ok(App {
             conn,
@@ -193,6 +201,9 @@ impl App {
             focus: Focus::None,
             focused_surface: None,
             cursor_pos: None,
+            tablet,
+            input_pressure: 1.0,
+            input_eraser: false,
             config,
             temp_color: None,
             cmd_tx,
@@ -1219,7 +1230,8 @@ impl SeatHandler for App {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+    fn new_seat(&mut self, _conn: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.tablet.bind_seat(&seat, qh);
         self.seat = Some(seat);
     }
 
@@ -1374,6 +1386,62 @@ impl KeyboardHandler for App {
     }
 }
 
+impl App {
+    /// Route one pointer-like event (mouse or synthetic tablet event) to the
+    /// surface handler that owns `surface`.
+    pub(crate) fn dispatch_pointer_event(
+        &mut self,
+        surface: &wl_surface::WlSurface,
+        event: &PointerEvent,
+    ) {
+        if let Some(idx) = self.overlay_surface_index(surface) {
+            self.overlay_pointer(idx, event);
+            return;
+        }
+        if let Some(idx) = self.pins.iter().position(|p| {
+            p.wl.id() == surface.id() || p.extra.iter().any(|c| c.wl.id() == surface.id())
+        }) {
+            self.pin_pointer(idx, event);
+            return;
+        }
+        if self
+            .pin_menu
+            .as_ref()
+            .map(|m| m.wl.id() == surface.id())
+            .unwrap_or(false)
+        {
+            self.pin_menu_pointer(event);
+            return;
+        }
+        if self
+            .pin_toolbar
+            .as_ref()
+            .map(|t| t.wl.id() == surface.id())
+            .unwrap_or(false)
+        {
+            self.pin_toolbar_pointer(event);
+            return;
+        }
+        if self
+            .history_ui
+            .as_ref()
+            .map(|h| h.wl.id() == surface.id())
+            .unwrap_or(false)
+        {
+            self.history_pointer(event);
+            return;
+        }
+        if self
+            .settings_ui
+            .as_ref()
+            .map(|s| s.wl.id() == surface.id())
+            .unwrap_or(false)
+        {
+            self.settings_pointer(event);
+        }
+    }
+}
+
 impl PointerHandler for App {
     fn pointer_frame(
         &mut self,
@@ -1382,53 +1450,12 @@ impl PointerHandler for App {
         _pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
+        // Mouse input has no pressure and no eraser tip.
+        self.input_pressure = 1.0;
+        self.input_eraser = false;
         for event in events {
             let surface = event.surface.clone();
-            if let Some(idx) = self.overlay_surface_index(&surface) {
-                self.overlay_pointer(idx, event);
-                continue;
-            }
-            if let Some(idx) = self.pins.iter().position(|p| {
-                p.wl.id() == surface.id() || p.extra.iter().any(|c| c.wl.id() == surface.id())
-            }) {
-                self.pin_pointer(idx, event);
-                continue;
-            }
-            if self
-                .pin_menu
-                .as_ref()
-                .map(|m| m.wl.id() == surface.id())
-                .unwrap_or(false)
-            {
-                self.pin_menu_pointer(event);
-                continue;
-            }
-            if self
-                .pin_toolbar
-                .as_ref()
-                .map(|t| t.wl.id() == surface.id())
-                .unwrap_or(false)
-            {
-                self.pin_toolbar_pointer(event);
-                continue;
-            }
-            if self
-                .history_ui
-                .as_ref()
-                .map(|h| h.wl.id() == surface.id())
-                .unwrap_or(false)
-            {
-                self.history_pointer(event);
-                continue;
-            }
-            if self
-                .settings_ui
-                .as_ref()
-                .map(|s| s.wl.id() == surface.id())
-                .unwrap_or(false)
-            {
-                self.settings_pointer(event);
-            }
+            self.dispatch_pointer_event(&surface, event);
         }
     }
 }
