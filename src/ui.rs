@@ -194,6 +194,7 @@ pub enum Item {
     Copy,
     Upload,
     Redact,
+    Ocr,
     Save,
     Fill,
     RecordGif,
@@ -327,6 +328,14 @@ pub fn toolbar_hits(toolbar_w: f64, show_gif: bool) -> Vec<Hit> {
     x += BTN;
     hits.push(Hit {
         item: Item::Upload,
+        x,
+        y,
+        w: BTN,
+        h: BTN,
+    });
+    x += BTN;
+    hits.push(Hit {
+        item: Item::Ocr,
         x,
         y,
         w: BTN,
@@ -546,6 +555,7 @@ pub fn draw_toolbar(
             | Item::Copy
             | Item::Upload
             | Item::Redact
+            | Item::Ocr
             | Item::Save
             | Item::RecordGif
             | Item::Cancel => {
@@ -570,6 +580,7 @@ pub fn draw_toolbar(
                     Item::Copy => draw_copy_icon(ctx, cx, cy, fg),
                     Item::Upload => draw_upload_icon(ctx, cx, cy, fg),
                     Item::Redact => draw_redact_icon(ctx, cx, cy, fg),
+                    Item::Ocr => draw_ocr_icon(ctx, cx, cy, fg),
                     Item::Save => draw_save_icon(ctx, cx, cy, fg),
                     Item::RecordGif => draw_gif_icon(ctx, cx, cy, fg),
                     Item::Cancel => draw_x_icon(ctx, cx, cy, 10.0, fg),
@@ -581,6 +592,7 @@ pub fn draw_toolbar(
                         Item::Copy => "复制 (Enter)",
                         Item::Upload => "上传到图床 (Ctrl+U)",
                         Item::Redact => "自动打码敏感信息 (Ctrl+D)",
+                        Item::Ocr => "识别文字 OCR (Ctrl+O)",
                         Item::Save => "保存到指定位置 (Ctrl+S)",
                         Item::RecordGif => "录制选区为 GIF (Ctrl+G)",
                         Item::Cancel => "取消 (Esc)",
@@ -884,6 +896,27 @@ fn draw_redact_icon(ctx: &Context, cx: f64, cy: f64, c: [f32; 4]) {
     ctx.restore();
 }
 
+/// "OCR" text glyph inside scan-corner brackets.
+fn draw_ocr_icon(ctx: &Context, cx: f64, cy: f64, c: [f32; 4]) {
+    ctx.save();
+    ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64 * 0.85);
+    ctx.set_line_width(1.4);
+    let (l, t, r, b) = (cx - 12.0, cy - 9.0, cx + 12.0, cy + 9.0);
+    for (x, y, dx, dy) in [
+        (l, t, 4.5, 4.5),
+        (r, t, -4.5, 4.5),
+        (l, b, 4.5, -4.5),
+        (r, b, -4.5, -4.5),
+    ] {
+        ctx.move_to(x + dx, y);
+        ctx.line_to(x, y);
+        ctx.line_to(x, y + dy);
+    }
+    let _ = ctx.stroke();
+    draw_text_centered(ctx, "OCR", (cx - 10.0, cy - 7.0, 20.0, 14.0), 8.0, c, true);
+    ctx.restore();
+}
+
 fn draw_save_icon(ctx: &Context, cx: f64, cy: f64, c: [f32; 4]) {
     ctx.save();
     ctx.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
@@ -1091,11 +1124,13 @@ mod visual_test {
         assert!(toolbar_width(true) > 0.0);
         assert!(hits.iter().any(|h| h.item == Item::RecordGif));
         assert!(hits.iter().any(|h| h.item == Item::Pointer));
+        assert!(hits.iter().any(|h| h.item == Item::Ocr));
         // Pin edit toolbars use the same layout without the GIF recorder or
         // the overlay-only mouse/select button.
         let pin_hits = toolbar_hits(0.0, false);
         assert!(!pin_hits.iter().any(|h| h.item == Item::RecordGif));
         assert!(!pin_hits.iter().any(|h| h.item == Item::Pointer));
+        assert!(pin_hits.iter().any(|h| h.item == Item::Ocr));
         assert!(toolbar_width(true) > toolbar_width(false));
     }
 

@@ -2030,6 +2030,7 @@ impl App {
         }
         match item {
             ui::Item::Pointer => {}
+            ui::Item::Ocr => self.pin_ocr(i),
             ui::Item::Tool(t) => {
                 if self.pins[i].text.is_some() {
                     self.finish_pin_text_edit(i, true);

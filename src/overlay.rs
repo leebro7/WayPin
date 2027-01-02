@@ -1552,6 +1552,7 @@ impl App {
             ui::Item::Copy => self.overlay_confirm(Confirm::Copy),
             ui::Item::Upload => self.overlay_confirm(Confirm::Upload),
             ui::Item::Redact => self.overlay_autoredact(),
+            ui::Item::Ocr => self.overlay_ocr_selection(),
             ui::Item::RecordGif => self.overlay_record_gif_selection(),
             ui::Item::Save => {
                 if self.modifiers.shift {
@@ -2255,6 +2256,7 @@ impl App {
                     "copy" => ui::Item::Copy,
                     "upload" => ui::Item::Upload,
                     "redact" => ui::Item::Redact,
+                    "ocr" => ui::Item::Ocr,
                     "gif" => ui::Item::RecordGif,
                     "save" => ui::Item::Save,
                     "pin" => ui::Item::Pin,
@@ -2698,7 +2700,7 @@ fn draw_overlay_surface(ctx: &CairoContext, o: &Overlay, idx: usize, out_scale: 
                     "拖动框选 · C 复制颜色(HEX+RGBA) · Enter 整屏复制 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) if o.pointer_mode => {
-                    "左键拖动重新框选 · 左右键一起拖动移动选区 · Enter 复制 · Ctrl+S 保存 · Esc 取消"
+                    "左键拖动重新框选 · 左右键一起拖动移动选区 · Enter 复制 · Ctrl+S 保存 · Ctrl+O 识别文字 · Esc 取消"
                 }
                 (OverlayMode::Capture, Phase::Annotating) => {
                     "Enter 复制 · Ctrl+S 保存 · Ctrl+P 贴图 · Ctrl+G 录制 GIF · Ctrl+O 识别文字 · Ctrl+Q 识别二维码 · C 复制颜色 · 1/2 粗细 · Ctrl+Shift+Z 清空 · Esc 取消"
